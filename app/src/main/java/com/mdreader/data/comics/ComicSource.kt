@@ -87,7 +87,7 @@ internal fun ComicSource.looksLikeItsPath(path: String): Boolean = when (id) {
  */
 suspend fun comicCoverBytes(url: String): ByteArray? = when {
     url.startsWith("data:") -> ComicOkHttp.dataUriBytes(url)
-    MangakakalotSource.isImageUrl(url) -> MangakakalotSource.imageBytes(url)
+    MangakakalotParser.isImageUrl(url) -> MangakakalotSource.imageBytes(url)
     url.startsWith(BatCaveSource.origin) -> BatCaveSource.imageBytes(url)
     else -> null
 }

@@ -4,6 +4,7 @@ import com.mdreader.data.comics.BatCaveParser
 import com.mdreader.data.comics.ComicOkHttp
 import com.mdreader.data.comics.MangakakalotParser
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -92,12 +93,16 @@ class ComicParserTest {
             }}
         """.trimIndent()
         val page = MangakakalotParser.parseChapterPage(json, "the-young-lady")
-        assertEquals(listOf("Chapter 8", "Chapter 7"), page.map { it.title })
-        assertEquals("https://www.mangagoku.com/manga/the-young-lady/chapter-8", page[0].path)
-        assertEquals("2026-11-26T04:12:55Z", page[0].date)
-        assertTrue(MangakakalotParser.hasMoreChapters(json))
-        val last = json.replace("\"has_more\":true", "\"has_more\":false")
-        assertTrue(!MangakakalotParser.hasMoreChapters(last))
+        assertEquals(listOf("Chapter 8", "Chapter 7"), page.chapters.map { it.title })
+        assertEquals("https://www.mangagoku.com/manga/the-young-lady/chapter-8", page.chapters[0].path)
+        assertEquals("2026-11-26T04:12:55Z", page.chapters[0].date)
+        assertTrue(page.hasMore)
+        assertEquals(260, page.total)
+        val last = MangakakalotParser.parseChapterPage(
+            json.replace("\"has_more\":true", "\"has_more\":false"),
+            "the-young-lady",
+        )
+        assertFalse(last.hasMore)
     }
 
     @Test
@@ -113,6 +118,74 @@ class ComicParserTest {
             listOf(
                 "https://img-r1.2xstorage.com/the-young-lady/1/0.webp",
                 "https://img-r1.2xstorage.com/the-young-lady/1/1.webp",
+            ),
+            MangakakalotParser.parsePages(html),
+        )
+    }
+
+    @Test
+    fun `kakalot next page matches the exact page number`() {
+        val origin = "https://www.mangakakalot.gg"
+        val two = "<div class='group_page'><a href='$origin/search/story/x?page=2'>Next</a></div>"
+        val twenty = "<div class='group_page'><a href='$origin/search/story/x?page=20'>Last</a></div>"
+
+        assertTrue(MangakakalotParser.hasNextPage(two, 1))
+        // A page=20 link must not be mistaken for page 2, nor count as a page 3.
+        assertFalse(MangakakalotParser.hasNextPage(two, 2))
+        assertTrue(MangakakalotParser.hasNextPage(twenty, 19))
+        assertFalse(MangakakalotParser.hasNextPage(twenty, 2))
+    }
+
+    @Test
+    fun `kakalot covers survive lazy data-src and relative urls`() {
+        val html = """
+            <div class="panel_story_list"><div class="story_item">
+              <img data-src="/thumb/lazy-cover.webp" alt="Lazy Cover">
+              <div class="story_item_right"><h3 class="story_name">
+                <a href="/manga/lazy-cover">Lazy Cover</a>
+              </h3></div>
+            </div></div>
+        """.trimIndent()
+        val hits = MangakakalotParser.parseSearch(html, "https://www.mangakakalot.gg")
+
+        assertEquals(1, hits.size)
+        assertEquals("/manga/lazy-cover", hits[0].path)
+        assertEquals("https://www.mangakakalot.gg/thumb/lazy-cover.webp", hits[0].cover)
+    }
+
+    @Test
+    fun `kakalot keeps only its own links`() {
+        val origin = "https://www.mangakakalot.gg"
+        assertEquals("/manga/some-title", MangakakalotParser.sitePath("/manga/some-title", origin))
+        assertEquals(
+            "/manga/some-title",
+            MangakakalotParser.sitePath("https://mangakakalot.gg/manga/some-title?x=1", origin),
+        )
+        assertNull(MangakakalotParser.sitePath("https://elsewhere.example/manga/some-title", origin))
+        assertNull(MangakakalotParser.sitePath("/genre/action", origin))
+        assertNull(MangakakalotParser.sitePath("//elsewhere.example/manga/some-title", origin))
+    }
+
+    @Test
+    fun `kakalot image urls stay on its hosts`() {
+        assertTrue(MangakakalotParser.isImageUrl("https://img-r1.2xstorage.com/a/0.webp"))
+        assertTrue(MangakakalotParser.isImageUrl("https://www.mangagoku.com/manga/x/chapter-1"))
+        assertFalse(MangakakalotParser.isImageUrl("http://img-r1.2xstorage.com/a/0.webp"))
+        assertFalse(MangakakalotParser.isImageUrl("https://elsewhere.example/a/0.webp"))
+        assertFalse(MangakakalotParser.isImageUrl("data:image/png;base64,AAAA"))
+    }
+
+    @Test
+    fun `kakalot page images are unique even when repeated`() {
+        val html = """
+            <img src="https://img-r1.2xstorage.com/x/1/0.webp" alt="X Chapter 1 page 1 - MangaGoku">
+            <img src="https://img-r1.2xstorage.com/x/1/0.webp" alt="X Chapter 1 page 1 - MangaGoku">
+            <img src="https://img-r1.2xstorage.com/x/1/1.webp" alt="X Chapter 1 PAGE 2 - MangaGoku">
+        """.trimIndent()
+        assertEquals(
+            listOf(
+                "https://img-r1.2xstorage.com/x/1/0.webp",
+                "https://img-r1.2xstorage.com/x/1/1.webp",
             ),
             MangakakalotParser.parsePages(html),
         )
