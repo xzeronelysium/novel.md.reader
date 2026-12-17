@@ -20,6 +20,8 @@ import com.mdreader.data.Chapter
 import com.mdreader.data.ChapterSource
 import com.mdreader.data.ProjectKind
 import com.mdreader.data.comics.ComicChallengeException
+import com.mdreader.data.comics.ComicChapter
+import com.mdreader.data.comics.ComicDetails
 import com.mdreader.data.comics.ComicException
 import com.mdreader.data.comics.ComicHit
 import com.mdreader.data.comics.ComicSources
@@ -439,14 +441,32 @@ fun MDReaderApp() {
      * fetch in parallel and render as each lands, everything within the session answers from
      * [ComicMemo], and the chapter you'd land on starts warming before you tap Read.
      */
-    fun openComic(source: ComicSource, hit: ComicHit) {
+    fun openComic(source: ComicSource, hit: ComicHit, seed: Project? = null) {
         comicSave = ComicSaveState(rootName = store.storageRootName())
+        // A shelf comic already has its title, chapters and reading position on disk. Render the
+        // detail page from those at once, then refresh behind it; search hits have no seed.
+        val seedDetails = seed?.let {
+            ComicDetails(
+                title = it.name,
+                author = it.author,
+                status = it.status,
+                description = it.synopsis,
+                genres = it.genres,
+                cover = it.coverUrl.orEmpty(),
+            )
+        }
         comicDetail = ComicDetailState(
             sourceId = source.id,
             path = hit.path,
-            title = hit.title,
-            coverUrl = hit.cover,
-            loading = true,
+            title = hit.title.ifEmpty { seed?.name.orEmpty() },
+            details = seedDetails,
+            chapters = seed?.chapters?.map { ComicChapter(title = it.name, path = it.uri) } ?: emptyList(),
+            coverUrl = hit.cover.ifEmpty { seed?.coverUrl.orEmpty() },
+            loading = seedDetails == null,
+            chaptersLoading = seed != null,
+            inLibrary = seed != null,
+            project = seed,
+            resumeIndex = seed?.let { store.progress(it.id)?.remapTo(it.chapters)?.chapterIndex },
         )
         scope.launch {
             try {
@@ -794,8 +814,23 @@ fun MDReaderApp() {
             onOpen = { project ->
                 when {
                     project.isComic -> {
-                        comicStart = store.progress(project.id)
-                        comicReading = project
+                        // A tap on a shelf comic opens its detail page first, like a search hit or
+                        // a history row; the reader is reached from the page's Read/Continue button.
+                        val source = ComicSources.forProject(project.sourceId, project.onlinePath)
+                        val path = project.onlinePath
+                        if (source != null && !path.isNullOrBlank()) {
+                            openComic(
+                                source,
+                                ComicHit(
+                                    title = project.name,
+                                    path = path,
+                                    cover = project.coverUrl.orEmpty(),
+                                ),
+                                seed = project,
+                            )
+                        } else {
+                            notify("Couldn't open that comic — its source is no longer available.")
+                        }
                     }
                     project.onlinePath != null -> {
                         detailPath = project.onlinePath
