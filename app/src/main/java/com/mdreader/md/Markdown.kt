@@ -18,7 +18,8 @@ sealed interface Block {
     /** A blockquote; consecutive `>` lines stay one block, joined by `"\n"` spans. */
     data class Quote(val spans: List<InlineSpan>) : Block
     data object Rule : Block
-    data class Code(val text: String) : Block
+    /** A fenced code block; [language] is the fence's info string (e.g. `kotlin`), when present. */
+    data class Code(val text: String, val language: String? = null) : Block
 }
 
 /**
@@ -66,6 +67,7 @@ object MarkdownParser {
         val paragraph = StringBuilder()
         val code = StringBuilder()
         var inFence = false
+        var codeLanguage: String? = null
         // A run of `>` lines is one quote, so a status screen stays one panel.
         var inQuote = false
 
@@ -76,8 +78,9 @@ object MarkdownParser {
         }
 
         fun flushCode() {
-            blocks += Block.Code(code.toString().trimEnd('\n'))
+            blocks += Block.Code(code.toString().trimEnd('\n'), codeLanguage)
             code.clear()
+            codeLanguage = null
             inFence = false
         }
 
@@ -92,6 +95,7 @@ object MarkdownParser {
 
             if (isFence(trimmed)) {
                 flushParagraph()
+                codeLanguage = fenceLanguage(trimmed)
                 inFence = true
                 continue
             }
@@ -162,6 +166,12 @@ object MarkdownParser {
 
     private fun isFence(trimmed: String): Boolean =
         trimmed.startsWith("```") || trimmed.startsWith("~~~")
+
+    /** The info string after an opening fence, e.g. `kotlin` in "```kotlin". */
+    private fun fenceLanguage(trimmed: String): String? {
+        val marker = if (trimmed.startsWith("```")) "```" else "~~~"
+        return trimmed.removePrefix(marker).trim().takeIf { it.isNotEmpty() }
+    }
 
     private fun headingLevel(trimmed: String): Int {
         var level = 0

@@ -96,6 +96,17 @@ class MarkdownParserTest {
     }
 
     @Test
+    fun `a fenced code block remembers its language for highlighting`() {
+        val blocks = MarkdownParser.parse(
+            "```kotlin\nfun main() {}\n```\n\n~~~python\nprint(1)\n~~~",
+            markdown = true,
+        )
+
+        assertEquals(Block.Code("fun main() {}", "kotlin"), blocks[0])
+        assertEquals(Block.Code("print(1)", "python"), blocks[1])
+    }
+
+    @Test
     fun `bold italic and strikethrough become spans`() {
         val spans = MarkdownParser.parseInline("Hello **world** and *you* with ~~style~~.")
 

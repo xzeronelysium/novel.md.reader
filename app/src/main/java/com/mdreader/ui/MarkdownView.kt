@@ -208,7 +208,7 @@ fun BlockView(block: Block) {
                 .padding(vertical = 10.dp),
         ) {
             Text(
-                text = block.text,
+                text = highlightCode(block.text, block.language),
                 color = colors.onSurfaceVariant,
                 fontFamily = FontFamily.Monospace,
                 fontSize = 13.sp,
