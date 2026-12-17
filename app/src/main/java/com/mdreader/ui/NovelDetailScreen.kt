@@ -1584,7 +1584,7 @@ private fun StatPlaceholder(label: String, modifier: Modifier = Modifier) {
 
 /** Flips the chapter list between oldest first and newest first. */
 @Composable
-internal fun OrderChip(newestFirst: Boolean, onClick: () -> Unit) {
+internal fun OrderChip(newestFirst: Boolean, onClick: () -> Unit, caption: String? = null) {
     val scheme = MaterialTheme.colorScheme
     Row(
         modifier = Modifier
@@ -1594,6 +1594,14 @@ internal fun OrderChip(newestFirst: Boolean, onClick: () -> Unit) {
             .padding(horizontal = 10.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        if (caption != null) {
+            Text(
+                text = caption,
+                style = MaterialTheme.typography.labelSmall,
+                color = scheme.onSurfaceVariant,
+            )
+            Spacer(Modifier.width(6.dp))
+        }
         Text(
             text = if (newestFirst) "NEWEST FIRST" else "OLDEST FIRST",
             style = MaterialTheme.typography.labelSmall,

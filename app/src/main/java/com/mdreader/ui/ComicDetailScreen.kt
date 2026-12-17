@@ -46,11 +46,18 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.mdreader.data.Project
 import com.mdreader.data.comics.ComicChapter
+import com.mdreader.data.comics.ComicChapterDate
 import com.mdreader.data.comics.ComicDetails
 import com.mdreader.data.comics.ComicSource
 import com.mdreader.data.comics.ComicSources
 import kotlinx.coroutines.launch
 import java.util.Locale
+
+/**
+ * A chapter paired with its position in reading order and its release time. Sorting the display
+ * by release date must not change the number used for reading, progress or "already read".
+ */
+private data class DatedChapter(val index: Int, val chapter: ComicChapter, val released: Long)
 
 /** What the comic page shows while its details and chapter list load. */
 data class ComicDetailState(
@@ -161,9 +168,22 @@ fun ComicDetailScreen(
                 val listState = rememberLazyListState()
                 val scope = rememberCoroutineScope()
                 var newestFirst by rememberSaveable(state.path) { mutableStateOf(false) }
-                val shownChapters = remember(chapters, newestFirst) {
-                    if (newestFirst) chapters.asReversed() else chapters
+                // The site's own order is reading order; sort a display copy by release date.
+                // A row with no usable date falls back to its reading position, so it stays put.
+                val byRelease = remember(chapters) {
+                    val now = System.currentTimeMillis()
+                    chapters.withIndex()
+                        .map { (index, chapter) ->
+                            DatedChapter(
+                                index = index,
+                                chapter = chapter,
+                                released = ComicChapterDate.key(chapter.date, now)
+                                    ?: (Long.MIN_VALUE / 4 + index),
+                            )
+                        }
+                        .sortedBy { it.released }
                 }
+                val shownChapters = if (newestFirst) byRelease.asReversed() else byRelease
                 val keyboard = LocalSoftwareKeyboardController.current
                 val focus = LocalFocusManager.current
                 var expanded by remember { mutableStateOf(false) }
@@ -178,9 +198,9 @@ fun ComicDetailScreen(
                     if (!jumpMissing) {
                         keyboard?.hide()
                         focus.clearFocus()
-                        // The list may be shown reversed; land where the chapter sits on screen.
-                        val shown = if (newestFirst) chapters.lastIndex - index else index
-                        scope.launch { listState.animateScrollToItem(LEADING_ITEMS + shown) }
+                        // The list is sorted by release date; land where the chapter sits on screen.
+                        val shown = shownChapters.indexOfFirst { it.index == index }
+                        if (shown >= 0) scope.launch { listState.animateScrollToItem(LEADING_ITEMS + shown) }
                     }
                 }
 
@@ -399,6 +419,7 @@ fun ComicDetailScreen(
                                     OrderChip(
                                         newestFirst = newestFirst,
                                         onClick = { newestFirst = !newestFirst },
+                                        caption = "BY RELEASE",
                                     )
                                 }
                             }
@@ -406,9 +427,9 @@ fun ComicDetailScreen(
                         }
                     }
 
-                    itemsIndexed(shownChapters, key = { _, chapter -> chapter.path }) { shownIndex, chapter ->
-                        // Position in the comic, whichever way the list is displayed.
-                        val index = if (newestFirst) chapters.lastIndex - shownIndex else shownIndex
+                    itemsIndexed(shownChapters, key = { _, entry -> entry.chapter.path }) { _, entry ->
+                        val index = entry.index
+                        val chapter = entry.chapter
                         val resume = state.resumeIndex
                         val current = resume == index
                         val read = resume != null && index < resume
@@ -433,6 +454,15 @@ fun ComicDetailScreen(
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.weight(1f),
                                 )
+                                if (chapter.date.isNotBlank()) {
+                                    Spacer(Modifier.width(10.dp))
+                                    Text(
+                                        text = chapter.date,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = scheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(top = 5.dp),
+                                    )
+                                }
                             }
                             Hairline()
                         }
