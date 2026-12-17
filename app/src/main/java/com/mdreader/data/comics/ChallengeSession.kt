@@ -14,7 +14,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
 /**
- * The challenge machinery, as BatCave and MangaKakalot both need it: plain OkHttp requests
+ * The challenge machinery, as BatCave and Asura Scans both need it: plain OkHttp requests
  * through the shared cookie jar, and when the site raises its browser check, one offscreen
  * WebView — with the exact user agent the client speaks — clears it once for the whole host.
  * A challenge that stays stuck for ten seconds wants a human tap and is said so, the way

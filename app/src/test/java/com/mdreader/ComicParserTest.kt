@@ -1,8 +1,8 @@
 package com.mdreader
 
+import com.mdreader.data.comics.AsuraParser
 import com.mdreader.data.comics.BatCaveParser
 import com.mdreader.data.comics.ComicOkHttp
-import com.mdreader.data.comics.MangakakalotParser
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -10,185 +10,122 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * The two comic parsers against excerpts of the real pages, selectors copied from the live
- * HTML the sources fetched. Pure functions, no network.
+ * The two comic parsers against excerpts of the real responses, copied from what the sites serve.
+ * Pure functions, no network.
  */
 class ComicParserTest {
 
     @Test
-    fun `kakalot search reads the story items and the next page`() {
-        val html = """
-            <div class="panel_story_list">
-              <div class="story_item">
-                <a href="https://www.mangakakalot.gg/manga/dimensional-mercenaryy">
-                  <img src="https://img-r1.2xstorage.com/thumb/dimensional-mercenaryy.webp" alt="Dimensional Mercenary" class="lazy">
-                </a>
-                <div class="story_item_right">
-                  <h3 class="story_name"><a href="https://www.mangakakalot.gg/manga/dimensional-mercenaryy">Dimensional Mercenary</a></h3>
-                  <em class="story_chapter"><a rel="nofollow" href="https://www.mangagoku.com/manga/dimensional-mercenaryy/chapter-303"> Chapter 303 </a></em>
-                </div>
-              </div>
-              <div class="story_item">
-                <a href="https://www.mangakakalot.gg/manga/mercenary-alias"></a>
-                <div class="story_item_right">
-                  <h3 class="story_name"><a href="https://www.mangakakalot.gg/manga/mercenary-alias">Mercenary Alias</a></h3>
-                </div>
-              </div>
-            </div>
-            <div class="panel_page_number"><div class="group_page">
-              <a class="page_blue page_disabled">Previous</a>
-              <div class="page_select">1</div>
-              <a href="https://www.mangakakalot.gg/search/story/mercenary?page=2" class="page_blue">Next</a>
-            </div></div>
-        """.trimIndent()
-        val origin = "https://www.mangakakalot.gg"
-        val hits = MangakakalotParser.parseSearch(html, origin)
-        assertEquals(2, hits.size)
-        assertEquals("Dimensional Mercenary", hits[0].title)
-        assertEquals("/manga/dimensional-mercenaryy", hits[0].path)
-        assertEquals("https://img-r1.2xstorage.com/thumb/dimensional-mercenaryy.webp", hits[0].cover)
-        assertEquals("Mercenary Alias", hits[1].title)
-        assertTrue(MangakakalotParser.hasNextPage(html, 1))
-    }
-
-    @Test
-    fun `kakalot details read the info list and the summary box`() {
-        val html = """
-            <div class="manga-info-top">
-              <div class="manga-info-pic">
-                <img src="https://img-r1.2xstorage.com/thumb/the-young-lady.webp" alt="Cover">
-              </div>
-              <div class="manga-info-content">
-                <ul class="manga-info-text">
-                  <li><h1>The Young Lady Hates Living a Diligent Life!</h1></li>
-                  <li>Author(s) : Se-U Kwon, Yu-Ra </li>
-                  <li>Status : Ongoing</li>
-                  <li class="genres">Genres : <a href="/genre/comedy"> Comedy </a>, <a href="/genre/fantasy"> Fantasy </a></li>
-                </ul>
-              </div>
-            </div>
-            <div id="contentBox">
-              <h2><p>The Young Lady summary: </p></h2>
-              To think that the end of the perfect life would be death from overwork!
-            </div>
-        """.trimIndent()
-        val details = MangakakalotParser.parseDetails(html, "https://www.mangakakalot.gg")
-        assertEquals("The Young Lady Hates Living a Diligent Life!", details.title)
-        assertEquals("Se-U Kwon, Yu-Ra", details.author)
-        assertEquals("Ongoing", details.status)
-        assertEquals(listOf("Comedy", "Fantasy"), details.genres)
-        assertTrue(details.description.startsWith("To think"))
-        assertEquals("https://img-r1.2xstorage.com/thumb/the-young-lady.webp", details.cover)
-    }
-
-    @Test
-    fun `kakalot chapters page read newest first with its pagination`() {
+    fun `asura search reads the API hits and its pagination`() {
         val json = """
-            {"success":true,"data":{
-              "chapters":[
-                {"chapter_name":"Chapter 8","chapter_slug":"chapter-8","chapter_num":8,"updated_at":"2026-11-26T04:12:55Z","view":533},
-                {"chapter_name":"Chapter 7","chapter_slug":"chapter-7","chapter_num":7,"updated_at":"2026-11-25T04:12:30Z","view":114}
-              ],
-              "pagination":{"total":260,"limit":50,"offset":0,"has_more":true}
-            }}
+            {"data":[
+              {"title":"The Shepherd Wizard","public_url":"/comics/the-shepherd-wizard-a2cee785",
+               "cover":"https://cdn.asurascans.com/asura-images/covers/the-shepherd-wizard.a5606e.webp",
+               "status":"ongoing","chapter_count":47},
+              {"title":"The Former Pastor’s Otherworldly Life","public_url":"/comics/the-former-pastor-s-otherworldly-life-a2cee785",
+               "cover":"https://cdn.asurascans.com/asura-images/covers/the-former-pastor.e338a2.webp",
+               "status":"ongoing","chapter_count":8},
+              {"title":"Elsewhere","public_url":"https://elsewhere.example/comics/nope","cover":"","status":"","chapter_count":0}
+            ],"meta":{"has_more":true,"per_page":24,"total":418}}
         """.trimIndent()
-        val page = MangakakalotParser.parseChapterPage(json, "the-young-lady")
-        assertEquals(listOf("Chapter 8", "Chapter 7"), page.chapters.map { it.title })
-        assertEquals("https://www.mangagoku.com/manga/the-young-lady/chapter-8", page.chapters[0].path)
-        assertEquals("2026-11-26T04:12:55Z", page.chapters[0].date)
-        assertTrue(page.hasMore)
-        assertEquals(260, page.total)
-        val last = MangakakalotParser.parseChapterPage(
-            json.replace("\"has_more\":true", "\"has_more\":false"),
-            "the-young-lady",
-        )
-        assertFalse(last.hasMore)
+
+        val result = AsuraParser.parseSearch(json, "https://asurascans.com")
+
+        assertEquals(2, result.hits.size)
+        assertEquals("The Shepherd Wizard", result.hits[0].title)
+        assertEquals("/comics/the-shepherd-wizard-a2cee785", result.hits[0].path)
+        assertEquals("https://cdn.asurascans.com/asura-images/covers/the-shepherd-wizard.a5606e.webp",
+            result.hits[0].cover)
+        assertEquals("Ongoing · 47 chapters", result.hits[0].meta)
+        assertTrue(result.hasNext)
+        assertEquals(418, result.total)
     }
 
     @Test
-    fun `kakalot pages read the reader images and nothing else`() {
+    fun `asura details read JSON-LD, island props and the rendered description`() {
         val html = """
-            <html><body>
-              <img src="https://img-r1.2xstorage.com/the-young-lady/1/0.webp" alt="The Young Lady Chapter 1 page 1 - MangaGoku" class="block">
-              <img src="https://img-r1.2xstorage.com/the-young-lady/1/1.webp" alt="The Young Lady Chapter 1 page 2 - MangaGoku" class="block">
-              <img src="https://img-r1.2xstorage.com/thumb/someone-else.webp" alt="Someone Else">
-            </body></html>
+            <article>
+              <h1>The Former Pastor’s Otherworldly Life</h1>
+              <div id="description-text"><p>Kim Gwang-oh had it all.</p><p>Until a truck.</p></div>
+              <astro-island props="{&quot;status&quot;:[0,&quot;ongoing&quot;],&quot;author&quot;:[0,&quot;MammothXM&quot;]}"></astro-island>
+            </article>
+            <script type="application/ld+json">
+              {"@context":"https://schema.org","@type":"ComicSeries",
+               "name":"The Former Pastor’s Otherworldly Life",
+               "image":"https://cdn.asurascans.com/asura-images/covers/the-former-pastor.e338a2.webp",
+               "genre":[{"name":"Action"},{"name":"Fantasy"}],
+               "author":{"@type":"Person","name":"MammothXM"}}
+            </script>
         """.trimIndent()
+
+        val details = AsuraParser.parseDetails(html, "https://asurascans.com")
+
+        assertEquals("The Former Pastor’s Otherworldly Life", details.title)
+        assertEquals("Kim Gwang-oh had it all. Until a truck.", details.description)
+        assertEquals("MammothXM", details.author)
+        assertEquals("Ongoing", details.status)
+        assertEquals(listOf("Action", "Fantasy"), details.genres)
+        assertEquals("https://cdn.asurascans.com/asura-images/covers/the-former-pastor.e338a2.webp",
+            details.cover)
+    }
+
+    @Test
+    fun `asura chapters skip the continue link and read newest first`() {
+        val html = """
+            <a data-continue-link href="https://asurascans.com/comics/x-a2cee785/chapter/8#resume">Continue Reading</a>
+            <a href="/comics/x-a2cee785/chapter/8"><div><span>Chapter <!-- -->8</span></div><span>23 hours ago</span></a>
+            <a href="/comics/x-a2cee785/chapter/7"><div><span>Chapter <!-- -->7</span></div><span>1 day ago</span></a>
+            <a href="/comics/x-a2cee785/chapter/8"><span>Chapter 8</span></a>
+            <a href="/novels/y/chapter/1"><span>Chapter 1</span></a>
+        """.trimIndent()
+
+        val chapters = AsuraParser.parseChapters(html, "https://asurascans.com")
+
+        assertEquals(2, chapters.size)
+        assertEquals("Chapter 8", chapters[0].title)
+        assertEquals("/comics/x-a2cee785/chapter/8", chapters[0].path)
+        assertEquals("23 hours ago", chapters[0].date)
+        assertEquals("Chapter 7", chapters[1].title)
+    }
+
+    @Test
+    fun `asura pages keep only chapter images and their cache query`() {
+        val html = """
+            <img src="https://cdn.asurascans.com/asura-images/covers/x.a1-400.webp" alt="Cover">
+            <img src="https://cdn.asurascans.com/asura-images/chapters/x/1/abc123.webp?v=1797180498" alt="Page 1 - Chapter 1 - X">
+            <img src="https://cdn.asurascans.com/asura-images/chapters/x/1/abc123.webp?v=1797180498" alt="Page 1">
+            <img src="https://cdn.asurascans.com/asura-images/chapters/x/1/def456.webp?v=1797180498" alt="Page 2 - Chapter 1 - X">
+        """.trimIndent()
+
         assertEquals(
             listOf(
-                "https://img-r1.2xstorage.com/the-young-lady/1/0.webp",
-                "https://img-r1.2xstorage.com/the-young-lady/1/1.webp",
+                "https://cdn.asurascans.com/asura-images/chapters/x/1/abc123.webp?v=1797180498",
+                "https://cdn.asurascans.com/asura-images/chapters/x/1/def456.webp?v=1797180498",
             ),
-            MangakakalotParser.parsePages(html),
+            AsuraParser.parsePages(html),
         )
     }
 
     @Test
-    fun `kakalot next page matches the exact page number`() {
-        val origin = "https://www.mangakakalot.gg"
-        val two = "<div class='group_page'><a href='$origin/search/story/x?page=2'>Next</a></div>"
-        val twenty = "<div class='group_page'><a href='$origin/search/story/x?page=20'>Last</a></div>"
-
-        assertTrue(MangakakalotParser.hasNextPage(two, 1))
-        // A page=20 link must not be mistaken for page 2, nor count as a page 3.
-        assertFalse(MangakakalotParser.hasNextPage(two, 2))
-        assertTrue(MangakakalotParser.hasNextPage(twenty, 19))
-        assertFalse(MangakakalotParser.hasNextPage(twenty, 2))
-    }
-
-    @Test
-    fun `kakalot covers survive lazy data-src and relative urls`() {
-        val html = """
-            <div class="panel_story_list"><div class="story_item">
-              <img data-src="/thumb/lazy-cover.webp" alt="Lazy Cover">
-              <div class="story_item_right"><h3 class="story_name">
-                <a href="/manga/lazy-cover">Lazy Cover</a>
-              </h3></div>
-            </div></div>
-        """.trimIndent()
-        val hits = MangakakalotParser.parseSearch(html, "https://www.mangakakalot.gg")
-
-        assertEquals(1, hits.size)
-        assertEquals("/manga/lazy-cover", hits[0].path)
-        assertEquals("https://www.mangakakalot.gg/thumb/lazy-cover.webp", hits[0].cover)
-    }
-
-    @Test
-    fun `kakalot keeps only its own links`() {
-        val origin = "https://www.mangakakalot.gg"
-        assertEquals("/manga/some-title", MangakakalotParser.sitePath("/manga/some-title", origin))
+    fun `asura keeps only its own comic links`() {
+        val origin = "https://asurascans.com"
+        assertEquals("/comics/some-title-a2cee785", AsuraParser.sitePath("/comics/some-title-a2cee785", origin))
         assertEquals(
-            "/manga/some-title",
-            MangakakalotParser.sitePath("https://mangakakalot.gg/manga/some-title?x=1", origin),
+            "/comics/some-title-a2cee785",
+            AsuraParser.sitePath("https://www.asurascans.com/comics/some-title-a2cee785?x=1", origin),
         )
-        assertNull(MangakakalotParser.sitePath("https://elsewhere.example/manga/some-title", origin))
-        assertNull(MangakakalotParser.sitePath("/genre/action", origin))
-        assertNull(MangakakalotParser.sitePath("//elsewhere.example/manga/some-title", origin))
+        assertNull(AsuraParser.sitePath("https://elsewhere.example/comics/x", origin))
+        assertNull(AsuraParser.sitePath("/novels/y", origin))
+        assertNull(AsuraParser.sitePath("//elsewhere.example/comics/x", origin))
     }
 
     @Test
-    fun `kakalot image urls stay on its hosts`() {
-        assertTrue(MangakakalotParser.isImageUrl("https://img-r1.2xstorage.com/a/0.webp"))
-        assertTrue(MangakakalotParser.isImageUrl("https://www.mangagoku.com/manga/x/chapter-1"))
-        assertFalse(MangakakalotParser.isImageUrl("http://img-r1.2xstorage.com/a/0.webp"))
-        assertFalse(MangakakalotParser.isImageUrl("https://elsewhere.example/a/0.webp"))
-        assertFalse(MangakakalotParser.isImageUrl("data:image/png;base64,AAAA"))
-    }
-
-    @Test
-    fun `kakalot page images are unique even when repeated`() {
-        val html = """
-            <img src="https://img-r1.2xstorage.com/x/1/0.webp" alt="X Chapter 1 page 1 - MangaGoku">
-            <img src="https://img-r1.2xstorage.com/x/1/0.webp" alt="X Chapter 1 page 1 - MangaGoku">
-            <img src="https://img-r1.2xstorage.com/x/1/1.webp" alt="X Chapter 1 PAGE 2 - MangaGoku">
-        """.trimIndent()
-        assertEquals(
-            listOf(
-                "https://img-r1.2xstorage.com/x/1/0.webp",
-                "https://img-r1.2xstorage.com/x/1/1.webp",
-            ),
-            MangakakalotParser.parsePages(html),
-        )
+    fun `asura image urls stay on its hosts`() {
+        assertTrue(AsuraParser.isImageUrl("https://cdn.asurascans.com/asura-images/covers/x.webp"))
+        assertTrue(AsuraParser.isImageUrl("https://asurascans.com/images/logo.webp"))
+        assertFalse(AsuraParser.isImageUrl("http://cdn.asurascans.com/x.webp"))
+        assertFalse(AsuraParser.isImageUrl("https://elsewhere.example/a/0.webp"))
+        assertFalse(AsuraParser.isImageUrl("data:image/png;base64,AAAA"))
     }
 
     @Test

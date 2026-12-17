@@ -64,7 +64,7 @@ import kotlinx.coroutines.delay
 /** Which site the dock searches: the novel source, or one of the two hardcoded comic sources. */
 enum class DockSource(val label: String, val comicId: String?) {
     Novel("NOVEL", null),
-    Kakalot("KAKALOT", "mangakakalot"),
+    Asura("ASURA", "asura"),
     Bat("BAT", "batcave"),
 }
 
@@ -360,7 +360,7 @@ private fun SourceRow(scope: DockSource, onScope: (DockSource) -> Unit) {
         Micro(
             text = when (scope) {
                 DockSource.Novel -> "Free Web Novel"
-                DockSource.Kakalot -> "MangaKakalot"
+                DockSource.Asura -> "Asura Scans"
                 DockSource.Bat -> "BatCave"
             },
         )

@@ -2,7 +2,7 @@
 
 A lean, high-performance reader for novels and comics. 
 
-Whether it's a local folder of `.md` files or a sprawling web-comic from MangaKakalot, MD Reader is designed to stay out of your way. No bloat, no tracking, just your content on a screen that feels like actual paper (or pure ink).
+Whether it's a local folder of `.md` files or a sprawling web-comic from Asura Scans, MD Reader is designed to stay out of your way. No bloat, no tracking, just your content on a screen that feels like actual paper (or pure ink).
 
 ## 📖 The Experience
 
