@@ -1,5 +1,6 @@
 package com.mdreader.data.comics
 
+import com.mdreader.data.BrowseSort
 import java.net.URLEncoder
 
 /**
@@ -33,6 +34,13 @@ object AsuraSource : ComicSource {
         val url = "$origin/api/search?q=$term&limit=$pageSize&offset=$offset"
         val answer = AsuraParser.parseSearch(session.get(url, gate), origin)
         return ComicSearchPage(hits = answer.hits, hasNext = answer.hasNext, page = page)
+    }
+
+    /** The site's browse grid: `sort=latest` follows the newest chapters, `sort=popular` its chart. */
+    override suspend fun browse(sort: BrowseSort, page: Int): ComicSearchPage {
+        val slug = if (sort == BrowseSort.Latest) "latest" else "popular"
+        val query = if (page > 1) "sort=$slug&page=$page" else "sort=$slug"
+        return AsuraParser.parseBrowse(session.get("$origin/browse/comics?$query", gate), origin, page)
     }
 
     override suspend fun details(path: String): ComicDetails =

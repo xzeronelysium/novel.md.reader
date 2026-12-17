@@ -114,7 +114,7 @@ object ComicStorage {
         val values = ContentValues().apply {
             put(MediaStore.MediaColumns.DISPLAY_NAME, name)
             put(MediaStore.MediaColumns.MIME_TYPE, "image/jpeg")
-            put(MediaStore.MediaColumns.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/MD Reader")
+            put(MediaStore.MediaColumns.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/THE READER")
         }
         val uri = runCatching {
             context.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)

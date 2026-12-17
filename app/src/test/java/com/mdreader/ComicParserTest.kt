@@ -176,6 +176,99 @@ class ComicParserTest {
     }
 
     @Test
+    fun `asura browse reads grid cards and its pager`() {
+        val html = """
+            <div id="series-grid">
+              <div class="series-card group" data-series-id="1948">
+                <a href="/comics/damn-reincarnation-a2cee785">
+                  <img src="https://cdn.asurascans.com/asura-images/covers/damn-reincarnation.d3e33a-400.webp" alt="Damn Reincarnation">
+                  <div><span>9.6</span></div>
+                </a>
+                <div class="p-3">
+                  <a href="/comics/damn-reincarnation-a2cee785"><h3>Damn Reincarnation</h3></a>
+                  <div><span>105<!-- --> <span>Chs.</span><span>Chapters</span></span><span>ongoing</span></div>
+                </div>
+              </div>
+              <div class="series-card">
+                <a href="https://elsewhere.example/comics/nope"><img src="https://elsewhere.example/x.webp"></a>
+                <div class="p-3"><a href="https://elsewhere.example/comics/nope"><h3>Elsewhere</h3></a></div>
+              </div>
+            </div>
+            <a href="/browse/comics?sort=popular&page=2" aria-label="Page 2">2</a>
+        """.trimIndent()
+
+        val page = AsuraParser.parseBrowse(html, "https://asurascans.com", 1)
+
+        assertEquals(1, page.page)
+        assertEquals(1, page.hits.size)
+        assertEquals("Damn Reincarnation", page.hits[0].title)
+        assertEquals("/comics/damn-reincarnation-a2cee785", page.hits[0].path)
+        assertEquals(
+            "https://cdn.asurascans.com/asura-images/covers/damn-reincarnation.d3e33a-400.webp",
+            page.hits[0].cover,
+        )
+        assertEquals("9.6 · 105 chapters · ongoing", page.hits[0].meta)
+        assertTrue(page.hasNext)
+        // Without the next-page link (and a short page) the listing ends.
+        assertFalse(AsuraParser.parseBrowse(html.substringBefore("<a href=\"/browse"), "https://asurascans.com", 1).hasNext)
+    }
+
+    @Test
+    fun `batcave browse reads catalog cards, taking the lazy cover`() {
+        val html = """
+            <div id="dle-content">
+              <div class="readed d-flex short">
+                <a href="https://batcave.biz/39207-hellboy-in-hell.html" class="readed__img">
+                  <img data-src="/uploads/mini/100x150/5d/f576f0.webp" src="data:image/gif;base64,AAAA" alt="Hellboy in Hell">
+                </a>
+                <div class="readed__desc">
+                  <h2 class="readed__title"><a href="https://batcave.biz/39207-hellboy-in-hell.html">Hellboy in Hell (2026-)</a></h2>
+                  <div class="readed__meta"><div class="readed__meta-item">Dark Horse</div><div class="readed__meta-item">2026</div></div>
+                </div>
+              </div>
+              <div class="pagination"><a href="https://batcave.biz/comix/page/2/">2</a></div>
+            </div>
+        """.trimIndent()
+
+        val page = BatCaveParser.parseBrowse(html, "https://batcave.biz", 1)
+
+        assertEquals(1, page.page)
+        assertEquals(1, page.hits.size)
+        assertEquals("Hellboy in Hell (2026-)", page.hits[0].title)
+        assertEquals("/39207-hellboy-in-hell.html", page.hits[0].path)
+        assertEquals("https://batcave.biz/uploads/mini/100x150/5d/f576f0.webp", page.hits[0].cover)
+        assertEquals("Dark Horse · 2026", page.hits[0].meta)
+        assertTrue(page.hasNext)
+    }
+
+    @Test
+    fun `batcave popular reads the watched poster grid`() {
+        val html = """
+            <div id="dle-content">
+              <a class="poster grid-item has-overlay" href="https://batcave.biz/24958-secret-wars-2015-2016.html">
+                <div class="poster__img">
+                  <img src="/uploads/posts/poster/38/24958-secret-wars.jpg" alt="Secret Wars (2015-2016)">
+                  <div class="poster__label poster__label--rate"><span class="fal fa-star"></span>4.3</div>
+                </div>
+                <div class="poster__desc">
+                  <h3 class="poster__title">Secret Wars (2015-2016)</h3>
+                  <ul class="poster__subtitle"><li>Marvel Comics</li><li>2015</li></ul>
+                </div>
+              </a>
+            </div>
+        """.trimIndent()
+
+        val page = BatCaveParser.parsePopular(html, "https://batcave.biz", 1)
+
+        assertEquals(1, page.hits.size)
+        assertEquals("Secret Wars (2015-2016)", page.hits[0].title)
+        assertEquals("/24958-secret-wars-2015-2016.html", page.hits[0].path)
+        assertEquals("https://batcave.biz/uploads/posts/poster/38/24958-secret-wars.jpg", page.hits[0].cover)
+        assertEquals("4.3 · Marvel Comics · 2015", page.hits[0].meta)
+        assertFalse(page.hasNext)
+    }
+
+    @Test
     fun `inline data covers decode to their bytes`() {
         val png = byteArrayOf(0x01, 0x02, 0x03, 0x04)
         val uri = "data:image/png;base64," + java.util.Base64.getEncoder().encodeToString(png)

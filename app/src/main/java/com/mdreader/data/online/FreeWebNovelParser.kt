@@ -19,7 +19,12 @@ data class NovelHit(
     val meta: String,
     /** The site's score out of 5 to one decimal (`"4.6"`), or empty when it shows none. */
     val rating: String = "",
+    /** Same-site cover URL from the row's thumbnail, or empty when the row has none. */
+    val cover: String = "",
 )
+
+/** One page of a `/sort/...` listing: the rows, and whether the site links a next page. */
+data class NovelBrowsePage(val hits: List<NovelHit>, val hasNext: Boolean)
 
 data class ChapterRef(val title: String, val path: String)
 
@@ -101,8 +106,22 @@ object FreeWebNovelParser {
                 ?.joinToString(" · ")
                 .orEmpty()
             val rating = formatScore(row?.selectFirst(".core span")?.text().orEmpty())
-            NovelHit(title = title, path = path, meta = meta, rating = rating)
+            val rowBox = link.parents().firstOrNull { it.hasClass("li") } ?: row
+            val cover = coverUrl(rowBox?.selectFirst(".pic img")?.absUrl("src").orEmpty())
+            NovelHit(title = title, path = path, meta = meta, rating = rating, cover = cover)
         }
+    }
+
+    /**
+     * A `/sort/...` listing page (latest release, most popular). The rows are the search rows;
+     * [basePath] is the listing's own path, whose numbered links tell whether a next page exists.
+     */
+    fun parseBrowse(html: String, basePath: String, page: Int): NovelBrowsePage {
+        val doc = Jsoup.parse(html, ORIGIN)
+        val hasNext = doc.select(".pages a[href], .pagination a[href], .m-page a[href], .pagelink a[href]").any { link ->
+            sitePath(link.attr("href")) == "$basePath/${page + 1}"
+        }
+        return NovelBrowsePage(parseSearch(html), hasNext)
     }
 
     /** A score the site shows as text, kept only when it is a real 0 to 5 value (0.0 means unrated). */

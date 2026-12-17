@@ -1,6 +1,7 @@
 package com.mdreader.data.comics
 
 import android.content.Context
+import com.mdreader.data.BrowseSort
 import org.json.JSONObject
 import java.net.URLEncoder
 
@@ -35,6 +36,20 @@ object BatCaveSource : ComicSource {
             hasNext = BatCaveParser.hasNextPage(html, page),
             page = page,
         )
+    }
+
+    /**
+     * Latest is the comics catalog itself, whose default sort is newest posts first. Popular is
+     * the site's own "Popular now" page (`/watched/`): one poster grid, no paging.
+     */
+    override suspend fun browse(sort: BrowseSort, page: Int): ComicSearchPage = when (sort) {
+        BrowseSort.Latest -> {
+            val path = if (page > 1) "/comix/page/$page/" else "/comix/"
+            BatCaveParser.parseBrowse(session.get(url(path), gate), origin, page)
+        }
+
+        BrowseSort.Popular ->
+            BatCaveParser.parsePopular(session.get(url("/watched/"), gate), origin, page)
     }
 
     override suspend fun details(path: String): ComicDetails =
@@ -92,6 +107,83 @@ object BatCaveParser {
             val cover = item.selectFirst(".readed__img img, img")?.absUrl("src").orEmpty()
                 .ifEmpty { "$origin/uploads/posts/hd/$id.webp" }
             ComicHit(title = title, path = path, cover = cover)
+        }
+    }
+
+    /** Cards per catalog page; a page this full is followed by another. */
+    private const val CATALOG_PAGE_SIZE = 10
+
+    /**
+     * One page of the comics catalog (`/comix/`), newest posts first. The cards lazy-load their
+     * covers: the real URL is in `data-src` and `src` is a placeholder pixel, so `data-src` wins.
+     */
+    fun parseBrowse(html: String, origin: String, page: Int): ComicSearchPage {
+        val doc = org.jsoup.Jsoup.parse(html, origin)
+        val seen = LinkedHashSet<String>()
+        val hits = doc.select("#dle-content .readed, #dle-content article.readed").mapNotNull { item ->
+            // The cover link comes first in a card and carries no text; the title link owns both.
+            val link = item.selectFirst(".readed__title a[href]") ?: item.selectFirst("a[href]")
+                ?: return@mapNotNull null
+            val href = link.attr("href")
+            val path = path(href, origin) ?: return@mapNotNull null
+            if (!seen.add(path)) return@mapNotNull null
+            val title = item.selectFirst(".readed__title")?.text()?.trim().orEmpty()
+                .ifEmpty { link.text().trim() }
+                .ifEmpty { link.attr("title").trim() }
+            if (title.isEmpty()) return@mapNotNull null
+            val id = path.substringAfterLast('/').substringBefore('-')
+            ComicHit(
+                title = title,
+                path = path,
+                meta = item.select(".readed__meta-item").map { it.text().trim() }
+                    .filter { it.isNotEmpty() }
+                    .joinToString(" · "),
+                cover = coverOf(item.selectFirst(".readed__img img, img"), origin)
+                    .ifEmpty { "$origin/uploads/posts/hd/$id.webp" },
+            )
+        }
+        val hasNext = doc.select(".pagination a[href]").any {
+            it.absUrl("href").trimEnd('/').endsWith("/comix/page/${page + 1}")
+        } || hits.size >= CATALOG_PAGE_SIZE
+        return ComicSearchPage(hits = hits, hasNext = hasNext, page = page)
+    }
+
+    /** The "Popular now" page (`/watched/`): a poster grid with ratings, one page only. */
+    fun parsePopular(html: String, origin: String, page: Int): ComicSearchPage {
+        val doc = org.jsoup.Jsoup.parse(html, origin)
+        val scoped = doc.select("#dle-content a.poster[href]")
+        val posters = scoped.ifEmpty { doc.select("a.poster[href]") }
+        val seen = LinkedHashSet<String>()
+        val hits = posters.mapNotNull { poster ->
+            val path = path(poster.attr("href"), origin) ?: return@mapNotNull null
+            if (!seen.add(path)) return@mapNotNull null
+            val title = poster.selectFirst(".poster__title")?.text()?.trim().orEmpty()
+                .ifEmpty { poster.selectFirst("img")?.attr("alt")?.trim().orEmpty() }
+            if (title.isEmpty()) return@mapNotNull null
+            val rating = poster.selectFirst(".poster__label--rate")?.text()?.trim().orEmpty()
+            val meta = (listOf(rating) + poster.select(".poster__subtitle li").map { it.text().trim() })
+                .filter { it.isNotEmpty() }
+                .joinToString(" · ")
+            ComicHit(
+                title = title,
+                path = path,
+                meta = meta,
+                cover = coverOf(poster.selectFirst("img"), origin),
+            )
+        }
+        return ComicSearchPage(hits = hits, hasNext = false, page = page)
+    }
+
+    /** A card's cover: the lazy `data-src` when there is one, made absolute on this origin. */
+    private fun coverOf(img: org.jsoup.nodes.Element?, origin: String): String {
+        if (img == null) return ""
+        val raw = img.attr("data-src").ifBlank { img.attr("src") }.trim()
+        if (raw.isEmpty() || raw.startsWith("data:")) return ""
+        return when {
+            raw.startsWith("http://", true) || raw.startsWith("https://", true) -> raw
+            raw.startsWith("//") -> "https:$raw"
+            raw.startsWith("/") -> origin + raw
+            else -> "$origin/$raw"
         }
     }
 

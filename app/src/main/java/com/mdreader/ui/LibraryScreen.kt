@@ -125,6 +125,8 @@ fun LibraryScreen(
     onOpen: (Project) -> Unit,
     onRefresh: (Project) -> Unit,
     onRemove: (Project) -> Unit,
+    tab: HomeTab,
+    onTab: (HomeTab) -> Unit,
 ) {
     var pendingRemoval by remember { mutableStateOf<Project?>(null) }
     var searchActive by rememberSaveable { mutableStateOf(false) }
@@ -156,7 +158,12 @@ fun LibraryScreen(
                 )
             }
 
-            LibraryHeader(novelCount = projects.size, onHistory = { historyOpen = true })
+            LibraryHeader(
+                novelCount = projects.size,
+                onHistory = { historyOpen = true },
+                tab = tab,
+                onTab = onTab,
+            )
 
             Spacer(Modifier.height(32.dp))
 
@@ -349,7 +356,7 @@ fun LibraryScreen(
 }
 
 @Composable
-private fun LibraryHeader(novelCount: Int, onHistory: () -> Unit) {
+private fun LibraryHeader(novelCount: Int, onHistory: () -> Unit, tab: HomeTab, onTab: (HomeTab) -> Unit) {
     Column(modifier = Modifier.padding(horizontal = ScreenPad)) {
         Spacer(Modifier.height(16.dp))
 
@@ -362,7 +369,7 @@ private fun LibraryHeader(novelCount: Int, onHistory: () -> Unit) {
                 SealDot()
                 Spacer(Modifier.width(9.dp))
                 Text(
-                    text = "NOVEL.MD.READER",
+                    text = AppBrand,
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurface,
                     fontWeight = FontWeight.SemiBold,
@@ -387,12 +394,15 @@ private fun LibraryHeader(novelCount: Int, onHistory: () -> Unit) {
 
         Spacer(Modifier.height(32.dp))
 
-        Text(
-            text = "Library",
-            style = MaterialTheme.typography.headlineSmall,
-            color = MaterialTheme.colorScheme.onSurface,
-        )
-
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = "Library",
+                style = MaterialTheme.typography.headlineSmall,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            Spacer(Modifier.weight(1f))
+            HomeTabSegments(tab = tab, onTab = onTab)
+        }
     }
 }
 

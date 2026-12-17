@@ -18,6 +18,9 @@ private val cdnHost = URI("https://cdn.asurascans.com").host
  * against excerpts of the live responses.
  */
 object AsuraParser {
+    /** Cards per browse page; a page this full is followed by another. */
+    private const val BROWSE_PAGE_SIZE = 20
+
     data class SearchResult(
         val hits: List<ComicHit>,
         val hasNext: Boolean,
@@ -54,6 +57,46 @@ object AsuraParser {
             hasNext = meta?.optBoolean("has_more") == true,
             total = meta?.optInt("total")?.takeIf { it > 0 },
         )
+    }
+
+    /**
+     * One page of the browse grid (`/browse/comics?sort=...`), server-rendered cards in page
+     * order. The rating badge is the card's only bare-number span; the count and status sit in
+     * the caption under the title.
+     */
+    fun parseBrowse(html: String, origin: String, page: Int): ComicSearchPage {
+        val doc = Jsoup.parse(html, origin)
+        val seen = LinkedHashSet<String>()
+        val hits = doc.select(".series-card").mapNotNull { card ->
+            val link = card.selectFirst("a[href]") ?: return@mapNotNull null
+            val path = sitePath(link.absUrl("href"), origin) ?: return@mapNotNull null
+            if (!seen.add(path)) return@mapNotNull null
+            val title = card.selectFirst("h3")?.text()?.trim().orEmpty()
+            if (title.isEmpty()) return@mapNotNull null
+            val rating = card.select("span").firstOrNull { span ->
+                span.text().trim().matches(Regex("\\d+\\.\\d+"))
+            }?.text()?.trim().orEmpty()
+            // The caption's direct spans are the chapter count (with nested responsive labels,
+            // so only its number is read) and the status.
+            val caption = card.select("div.p-3 > div > span").map { it.text().trim() }
+                .filter { it.isNotEmpty() }
+            val chapters = caption.firstOrNull()
+                ?.let { Regex("\\d+").find(it)?.value }
+                ?.let { "$it chapters" }
+                .orEmpty()
+            ComicHit(
+                title = title,
+                path = path,
+                meta = listOf(rating, chapters, caption.getOrNull(1).orEmpty())
+                    .filter { it.isNotEmpty() }
+                    .joinToString(" · "),
+                cover = card.selectFirst("img")?.absUrl("src").orEmpty(),
+            )
+        }
+        // The pager links each page by its aria label; a full grid also implies a fuller one after.
+        val hasNext = doc.select("a[aria-label]").any { it.attr("aria-label") == "Page ${page + 1}" } ||
+            hits.size >= BROWSE_PAGE_SIZE
+        return ComicSearchPage(hits = hits, hasNext = hasNext, page = page)
     }
 
     fun parseDetails(html: String, origin: String): ComicDetails {

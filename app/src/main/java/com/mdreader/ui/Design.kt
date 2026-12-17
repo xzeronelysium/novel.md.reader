@@ -28,12 +28,16 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import java.util.Locale
 
 /** The one horizontal margin every screen shares. */
 val ScreenPad = 28.dp
+
+/** The name the app shows itself by: the launcher label (strings.xml) and every header. */
+const val AppBrand = "THE READER"
 
 /*
  * Kuro: the comic skin. Novels live on warm paper with hairlines; comics live
@@ -105,12 +109,16 @@ fun Micro(
     modifier: Modifier = Modifier,
     color: Color = MaterialTheme.colorScheme.onSurfaceVariant,
     accent: Boolean = false,
+    maxLines: Int = Int.MAX_VALUE,
+    overflow: TextOverflow = TextOverflow.Clip,
 ) {
     Text(
         text = text.uppercase(Locale.ROOT),
         style = MaterialTheme.typography.labelMedium,
         color = if (accent) MaterialTheme.colorScheme.primary else color,
         modifier = modifier,
+        maxLines = maxLines,
+        overflow = overflow,
     )
 }
 

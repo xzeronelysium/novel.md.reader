@@ -1,9 +1,11 @@
 package com.mdreader.data.comics
 
+import com.mdreader.data.BrowseSort
+
 /**
  * The small, in-process contract every comic site implements. It is deliberately narrower than
  * Mihon's HttpSource: the app has no plugin loader, so the two sites are plain objects here and
- * the reader only needs search, details, chapters and page images.
+ * the reader only needs search, browse listings, details, chapters and page images.
  */
 interface ComicSource {
     /** Stable id saved on the shelf entry: "asura", "batcave". */
@@ -13,6 +15,10 @@ interface ComicSource {
     val origin: String
 
     suspend fun search(query: String, page: Int): ComicSearchPage
+
+    /** One page of the site's own listing (its latest releases, or its most popular). */
+    suspend fun browse(sort: BrowseSort, page: Int): ComicSearchPage
+
     suspend fun details(path: String): ComicDetails
     suspend fun chapters(seriesPath: String): List<ComicChapter>
     suspend fun pages(chapterPath: String): List<String>

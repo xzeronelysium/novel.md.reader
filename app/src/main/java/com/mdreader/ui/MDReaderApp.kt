@@ -82,6 +82,8 @@ fun MDReaderApp() {
 
     var projects by remember { mutableStateOf<List<Project>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
+    // The home root's two tabs: the shelf, or the sources' own listings.
+    var homeTab by rememberSaveable { mutableStateOf(HomeTab.Library) }
     var importing by remember { mutableStateOf(false) }
     var textSizeLevel by remember { mutableIntStateOf(1) }
     var openProjectId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -790,6 +792,18 @@ fun MDReaderApp() {
                 }
             },
         )
+    } else if (openProject == null && homeTab == HomeTab.Browse) {
+        BrowseScreen(
+            tab = homeTab,
+            onTab = { homeTab = it },
+            onOpenHit = { hit ->
+                detailPath = hit.path
+                loadDetail(hit.path, hit.title)
+            },
+            onOpenComic = ::openComic,
+            onImportFolder = { folderPicker.launch(null) },
+            snackbarHostState = snackbarHostState,
+        )
     } else if (openProject == null) {
         LibraryScreen(
             projects = projects,
@@ -860,6 +874,8 @@ fun MDReaderApp() {
                     projects = withContext(Dispatchers.IO) { store.load() }
                 }
             },
+            tab = homeTab,
+            onTab = { homeTab = it },
         )
     } else {
         ReaderScreen(

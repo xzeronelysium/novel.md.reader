@@ -1,5 +1,6 @@
 package com.mdreader.data.online
 
+import com.mdreader.data.BrowseSort
 import com.mdreader.md.Block
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -38,6 +39,7 @@ object FreeWebNovelClient {
 
     private val pages = LinkedHashMap<String, Memo<NovelDetails>>()
     private val searches = LinkedHashMap<String, Memo<List<NovelHit>>>()
+    private val listings = LinkedHashMap<String, Memo<NovelBrowsePage>>()
 
     private fun <T> memo(cache: LinkedHashMap<String, Memo<T>>, key: String, ttl: Long): T? =
         synchronized(cache) {
@@ -66,6 +68,21 @@ object FreeWebNovelClient {
         val hits = FreeWebNovelParser.parseSearch(get("/search?keyword=$encoded&page=$page"))
         remember(searches, key, hits, SEARCH_CACHE_MAX)
         return hits
+    }
+
+    /**
+     * One page of a sort listing: latest release follows the newest chapters across the site,
+     * most popular is its chart. Page 1 is the bare listing path; later pages append the number.
+     */
+    suspend fun browse(sort: BrowseSort, page: Int, fresh: Boolean = false): NovelBrowsePage {
+        require(page > 0)
+        val base = if (sort == BrowseSort.Latest) "/sort/latest-release" else "/sort/most-popular"
+        val key = "$sort\u0000$page"
+        if (!fresh) memo(listings, key, PAGE_TTL_MS)?.let { return it }
+        val path = if (page == 1) base else "$base/$page"
+        val listing = FreeWebNovelParser.parseBrowse(get(path), base, page)
+        remember(listings, key, listing, SEARCH_CACHE_MAX)
+        return listing
     }
 
     suspend fun loadAuthor(path: String, page: Int = 1): AuthorListing {

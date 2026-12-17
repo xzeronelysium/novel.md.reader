@@ -105,6 +105,32 @@ class FreeWebNovelParserTest {
     }
 
     @Test
+    fun `browse listing reads rows with covers and its next page`() {
+        val html = """
+            <div class="col-content"><div class="ul-list1"><div class="li"><div class="con">
+              <div class="pic"><a href="/novel/book-one"><img src="/files/article/image/1/1427/1427s.jpg" alt="Book One"></a></div>
+              <div class="txt">
+                <h3 class="tit"><a href="/novel/book-one" title="Book One">Book One</a></h3>
+                <div class="core"><span>4.5</span></div>
+                <div class="desc"><div class="item"><div class="right">English Novel</div></div>
+                <div class="item"><div class="right">615 Chapters</div></div></div>
+              </div>
+            </div></div></div></div>
+            <div class="pages"><ul><li><span><strong>1</strong><a href="/sort/latest-release/2">2</a></span></li></ul></div>
+        """.trimIndent()
+
+        val page = FreeWebNovelParser.parseBrowse(html, "/sort/latest-release", 1)
+        assertEquals(1, page.hits.size)
+        assertEquals("Book One", page.hits[0].title)
+        assertEquals("https://freewebnovel.com/files/article/image/1/1427/1427s.jpg", page.hits[0].cover)
+        assertEquals("4.5", page.hits[0].rating)
+        assertEquals("English Novel · 615 Chapters", page.hits[0].meta)
+        assertTrue(page.hasNext)
+        // The next page's own listing ends where its links do.
+        assertFalse(FreeWebNovelParser.parseBrowse(html, "/sort/latest-release", 2).hasNext)
+    }
+
+    @Test
     fun `novel info reads title and page count`() {
         val options = (1..3).joinToString("") { """<option value="/novel/a">C.$it</option>""" }
         val info = FreeWebNovelParser.parseNovelDetails(
