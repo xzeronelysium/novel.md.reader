@@ -116,6 +116,7 @@ fun CommentsScreen(
         )
     }
     val target = state.target
+    androidx.activity.compose.BackHandler { onBack() }
     val scope = rememberCoroutineScope()
     var entries by remember(target) { mutableStateOf<List<CommentEntry>>(emptyList()) }
     var page by remember(target) { mutableIntStateOf(1) }
@@ -617,6 +618,9 @@ fun SideDrawer(
     onDismiss: () -> Unit,
     content: @Composable () -> Unit,
 ) {
+    if (visible) {
+        androidx.activity.compose.BackHandler { onDismiss() }
+    }
     Box(modifier = Modifier.fillMaxSize()) {
         AnimatedVisibility(
             visible = visible,

@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
@@ -84,6 +85,7 @@ import com.mdreader.md.Block
 import com.mdreader.md.MarkdownParser
 import com.mdreader.md.charCount
 import com.mdreader.md.withoutOpeningTitle
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -117,7 +119,14 @@ fun ReaderScreen(
     var index by rememberSaveable(project.id) {
         mutableIntStateOf((startProgress?.chapterIndex ?: 0).coerceIn(0, lastIndex.coerceAtLeast(0)))
     }
-    var blocks by remember(project.id) { mutableStateOf<List<Block>>(emptyList()) }
+    // The strip's loaded window: consecutive chapters, continuous scroll like the comic
+    // reader. `index` is the chapter the window opened at; wherever the reader stands in
+    // the strip right now is `progressEntry`, and chapters join at both edges.
+    var window by remember(project.id) { mutableStateOf<List<NovelLoadedChapter>>(emptyList()) }
+    var loadingNext by remember(project.id) { mutableStateOf(false) }
+    var loadingPrev by remember(project.id) { mutableStateOf(false) }
+    var appendFailed by remember(project.id) { mutableStateOf(false) }
+    var prependFailed by remember(project.id) { mutableStateOf(false) }
     var loading by remember(project.id) { mutableStateOf(true) }
     var loadError by remember(project.id) { mutableStateOf<String?>(null) }
     var indexOpen by remember(project.id) { mutableStateOf(false) }
@@ -131,24 +140,33 @@ fun ReaderScreen(
     var pendingRestore by remember(project.id) { mutableStateOf(startProgress) }
     var attempt by remember(project.id) { mutableIntStateOf(0) }
     val listState = rememberLazyListState()
-    // A State, not a delegated value: the rail reads it while drawing, so scrolling a chapter
-    // never recomposes the footer and the top bar.
+    // Reading position in the strip: the (chapter, block) at the top of the screen.
+    val progressEntry by remember(listState) {
+        derivedStateOf { novelProgressAt(window, listState.firstVisibleItemIndex) }
+    }
+    val currentChapter by remember(listState) {
+        derivedStateOf { progressEntry.first }
+    }
+
+    // A State, not a delegated value: the rail reads it while drawing, so scrolling never
+    // recomposes the footer and the top bar. Percent is within the chapter at the top.
     val chapterPercent = remember(listState) {
         derivedStateOf {
             val layout = listState.layoutInfo
-            val first = layout.visibleItemsInfo.firstOrNull()
-            val last = layout.visibleItemsInfo.lastOrNull()
-            if (first == null || last == null || layout.totalItemsCount == 0) {
+            val first = layout.visibleItemsInfo.firstOrNull() ?: return@derivedStateOf null
+            val (ci, _) = novelProgressAt(window, first.index)
+            val loaded = window.firstOrNull { it.chapterIndex == ci } ?: return@derivedStateOf null
+            val span = loaded.blocks.size + 1
+            val startPos = novelStripPositionOf(window, ci, -1)
+            if (startPos < 0 || span <= 0) {
                 null
             } else {
-                chapterScrollPercent(
-                    firstIndex = first.index,
-                    firstOffset = first.offset,
-                    firstSize = first.size,
-                    totalItems = layout.totalItemsCount,
-                    atEnd = last.index == layout.totalItemsCount - 1 &&
-                        last.offset + last.size <= layout.viewportEndOffset,
-                )
+                val withinItem = if (first.size > 0) {
+                    (-first.offset.toFloat() / first.size).coerceIn(0f, 1f)
+                } else {
+                    0f
+                }
+                (((first.index - startPos) + withinItem) / span * 100).toInt().coerceIn(0, 100)
             }
         }
     }
@@ -212,28 +230,35 @@ fun ReaderScreen(
         return work.await()
     }
 
+    /** Cache-first chapter read: warm chapters never touch the network again. */
+    suspend fun loadBlocks(chapter: Chapter): Result<List<Block>> {
+        chapterCache.get(chapter.uri)?.let { return Result.success(it) }
+        val outcome = readOnce(chapter)
+        if (outcome.isSuccess) chapterCache.put(chapter.uri, outcome.getOrThrow())
+        return outcome
+    }
+
     LaunchedEffect(project.id, index, attempt) {
         loading = true
         loadError = null
         val chapter = chapters.getOrNull(index)
         if (chapter == null) {
-            blocks = emptyList()
+            window = emptyList()
             loading = false
             return@LaunchedEffect
         }
-
-        val cached = chapterCache.get(chapter.uri)
-        val outcome = if (cached != null) Result.success(cached) else readOnce(chapter)
-        outcome.fold(
+        loadBlocks(chapter).fold(
             onSuccess = { loaded ->
-                blocks = loaded
-                chapterCache.put(chapter.uri, loaded)
+                window = listOf(NovelLoadedChapter(index, loaded))
+                if (pendingRestore?.chapterIndex != index) {
+                    pendingRestore = Progress(index, 0, 0, chapter.uri)
+                }
             },
             onFailure = {
-                blocks = emptyList()
+                window = emptyList()
                 loadError = if (chapter.remote) {
                     (it as? OnlineException)?.message ?: run {
-                        android.util.Log.e("MDReader", "chapter load failed: ${chapter.uri}", it)
+                        android.util.Log.e("TheReader", "chapter load failed: ${chapter.uri}", it)
                         "Couldn't load this chapter. (${it.javaClass.simpleName}: ${it.message})"
                     }
                 } else {
@@ -243,55 +268,140 @@ fun ReaderScreen(
             },
         )
         loading = false
-
-        // Read the neighbours ahead once this chapter has settled. Next may come from the site;
-        // the previous one only when it is already on disk, so flipping back cannot hit the site.
-        if (outcome.isSuccess) {
-            delay(700)
-            val next = chapters.getOrNull(index + 1)
-            // A chapter the reader has not asked for yet is not worth mobile data.
-            val nextIsWorthFetching = next != null && (!next.remote || !metered(context))
-            if (next != null && nextIsWorthFetching && chapterCache.get(next.uri) == null) {
-                readOnce(next).getOrNull()?.let { chapterCache.put(next.uri, it) }
-            }
-            val previous = chapters.getOrNull(index - 1)
-            val onDisk = previous != null &&
-                (!previous.remote || withContext(Dispatchers.IO) { vault.has(project, previous) })
-            if (previous != null && onDisk && chapterCache.get(previous.uri) == null) {
-                readOnce(previous).getOrNull()?.let { chapterCache.put(previous.uri, it) }
-            }
-        }
     }
 
-    // Restore the saved scroll position once per visit, otherwise start at the top.
-    LaunchedEffect(blocks) {
-        if (blocks.isEmpty()) return@LaunchedEffect
-        val restore = pendingRestore
-        if (restore != null && restore.chapterIndex == index) {
-            pendingRestore = null
-            val last = blocks.lastIndex
-            listState.scrollToItem(restore.scrollIndex.coerceIn(0, last.coerceAtLeast(0)), restore.scrollOffset.coerceAtLeast(0))
+    // Restore the saved scroll position once a fresh window lands. Saved scrollIndex counts
+    // the old single-chapter list (0 = its header), so block = scrollIndex - 1 there.
+    LaunchedEffect(window) {
+        val restore = pendingRestore ?: return@LaunchedEffect
+        pendingRestore = null
+        val position = if (restore.scrollIndex <= 0) {
+            novelStripPositionOf(window, restore.chapterIndex, -1)
         } else {
-            listState.scrollToItem(0)
+            novelStripPositionOf(window, restore.chapterIndex, restore.scrollIndex - 1)
+        }
+        if (position >= 0) {
+            listState.scrollToItem(position, restore.scrollOffset.coerceAtLeast(0))
         }
     }
 
-    /** The open chapter's place, read live from the list. */
+    /** The place at the top of the strip, in the saved-progress shape (header counts as 0). */
     fun currentProgress(): Progress {
-        return Progress(
-            index, listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset,
-            chapters.getOrNull(index)?.uri,
-        )
+        if (window.isEmpty()) {
+            return Progress(index, 0, 0, chapters.getOrNull(index)?.uri)
+        }
+        val entry = novelStripEntryAt(window, listState.firstVisibleItemIndex)
+        return when {
+            entry == null -> {
+                val last = window.last()
+                Progress(last.chapterIndex, last.blocks.size, 0, chapters.getOrNull(last.chapterIndex)?.uri)
+            }
+            entry.second < 0 -> Progress(
+                entry.first, 0, listState.firstVisibleItemScrollOffset,
+                chapters.getOrNull(entry.first)?.uri,
+            )
+            else -> Progress(
+                entry.first, entry.second + 1, listState.firstVisibleItemScrollOffset,
+                chapters.getOrNull(entry.first)?.uri,
+            )
+        }
     }
 
-    LaunchedEffect(project.id, index) {
-        snapshotFlow { listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset }
+    LaunchedEffect(project.id) {
+        snapshotFlow { currentProgress() }
             .debounce(500)
             .collect {
-                // Ignore positions from the previous chapter while the new one loads, and before
-                // the saved place has been restored (it would overwrite it with the top).
-                if (!loading && pendingRestore?.chapterIndex != index) onProgress(currentProgress())
+                // Ignore positions before the saved place has been restored (reporting the
+                // top would overwrite it), and while a fresh window is loading.
+                if (!loading && loadError == null && window.isNotEmpty() && pendingRestore == null) {
+                    onProgress(it)
+                }
             }
+    }
+
+    /** Appends the next chapter to the strip, so scrolling flows straight into it. */
+    suspend fun loadNextChapter() {
+        if (loadingNext) return
+        val last = window.lastOrNull() ?: return
+        val next = chapters.getOrNull(last.chapterIndex + 1) ?: return
+        loadingNext = true
+        try {
+            loadBlocks(next).fold(
+                onSuccess = { loaded ->
+                    window = window + NovelLoadedChapter(last.chapterIndex + 1, loaded)
+                    appendFailed = false
+                },
+                onFailure = { appendFailed = true },
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } finally {
+            loadingNext = false
+        }
+    }
+
+    /** Prepends the previous chapter above the strip, keeping the same block on screen. */
+    suspend fun loadPreviousChapter() {
+        if (loadingPrev) return
+        val first = window.firstOrNull() ?: return
+        val prev = chapters.getOrNull(first.chapterIndex - 1) ?: return
+        loadingPrev = true
+        try {
+            loadBlocks(prev).fold(
+                onSuccess = { loaded ->
+                    val anchorIndex = listState.firstVisibleItemIndex
+                    val anchorOffset = listState.firstVisibleItemScrollOffset
+                    window = listOf(NovelLoadedChapter(first.chapterIndex - 1, loaded)) + window
+                    prependFailed = false
+                    listState.scrollToItem(anchorIndex + 1 + loaded.size, anchorOffset)
+                },
+                onFailure = { prependFailed = true },
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } finally {
+            loadingPrev = false
+        }
+    }
+
+    // Reach the strip's loaded edge and the neighboring chapter joins it. Joins run in the
+    // reader's own scope: this effect restarts on every scroll step, and a fetch must not
+    // die mid-flight (restarting it again and again) because the reader kept scrolling.
+    LaunchedEffect(progressEntry, window, appendFailed, prependFailed) {
+        val last = window.lastOrNull()
+        if (last != null && last.chapterIndex < lastIndex &&
+            !loadingNext && !appendFailed && last.blocks.isNotEmpty() &&
+            progressEntry.first == last.chapterIndex &&
+            progressEntry.second >= last.blocks.lastIndex - 1
+        ) {
+            scope.launch { loadNextChapter() }
+        }
+        val first = window.firstOrNull()
+        if (first != null && first.chapterIndex > 0 &&
+            !loadingPrev && !prependFailed &&
+            progressEntry.first == first.chapterIndex && progressEntry.second <= 0
+        ) {
+            scope.launch { loadPreviousChapter() }
+        }
+    }
+
+    /** Starts the strip again at [target] (used when the chapter is not already in it). */
+    fun openChapter(target: Int) {
+        val clamped = target.coerceIn(0, lastIndex.coerceAtLeast(0))
+        if (clamped == index && window.isNotEmpty()) return
+        pendingRestore = Progress(clamped, 0, 0, chapters.getOrNull(clamped)?.uri)
+        index = clamped
+    }
+
+    /** Jumps to a chapter's head: scrolls when the strip already holds it, else starts there. */
+    fun jumpToChapter(target: Int) {
+        val clamped = target.coerceIn(0, lastIndex.coerceAtLeast(0))
+        val position = novelStripPositionOf(window, clamped, -1)
+        if (position >= 0) {
+            scope.launch { listState.scrollToItem(position) }
+        } else {
+            openChapter(clamped)
+        }
     }
 
     fun saveAndLeave() {
@@ -300,15 +410,6 @@ fun ReaderScreen(
     }
 
     BackHandler { saveAndLeave() }
-
-    fun goTo(target: Int) {
-        val clamped = target.coerceIn(0, lastIndex.coerceAtLeast(0))
-        if (clamped == index) return
-        index = clamped
-        blocks = emptyList()
-        loadError = null
-        loading = true
-    }
 
     ImmersiveSystemBars()
 
@@ -346,7 +447,7 @@ fun ReaderScreen(
         ) {
             ChapterRail(
                 percent = {
-                    if (loading || loadError != null || blocks.isEmpty()) 0 else chapterPercent.value ?: 0
+                    if (loading || loadError != null || window.isEmpty()) 0 else chapterPercent.value ?: 0
                 },
             )
         }
@@ -371,7 +472,7 @@ fun ReaderScreen(
                     onAction = { attempt++ },
                 )
 
-                loading -> Box(
+                loading && window.isEmpty() -> Box(
                     modifier = Modifier.fillMaxSize(),
                     contentAlignment = Alignment.Center,
                 ) {
@@ -386,12 +487,6 @@ fun ReaderScreen(
                     label = "Empty",
                     title = "No chapters",
                     body = "Re-import the folder from the library.",
-                )
-
-                blocks.isEmpty() -> ReaderMessage(
-                    label = "Empty",
-                    title = "This chapter is empty.",
-                    body = "Move on to the next one.",
                 )
 
                 else -> {
@@ -422,15 +517,69 @@ fun ReaderScreen(
                                 bottom = 32.dp,
                             ),
                         ) {
-                            item(key = "opening") {
-                                ChapterOpening(
-                                    chapter = chapter,
-                                    index = index,
-                                    total = total,
-                                )
+                            if (prependFailed) {
+                                item(key = "prev-retry") {
+                                    StripRetryRow("Couldn't load the previous chapter") {
+                                        prependFailed = false
+                                    }
+                                }
                             }
-                            items(blocks) { block ->
-                                BlockView(block)
+                            window.forEach { loaded ->
+                                val ci = loaded.chapterIndex
+                                item(key = "h$ci") {
+                                    ChapterOpening(
+                                        chapter = chapters[ci],
+                                        index = ci,
+                                        total = total,
+                                    )
+                                }
+                                if (loaded.blocks.isEmpty()) {
+                                    item(key = "empty$ci") {
+                                        Text(
+                                            text = "This chapter is empty.",
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.padding(vertical = 12.dp),
+                                        )
+                                    }
+                                }
+                                itemsIndexed(loaded.blocks, key = { bi, _ -> "b$ci:$bi" }) { _, block ->
+                                    BlockView(block)
+                                }
+                            }
+                            if (loadingNext) {
+                                item(key = "next-loading") {
+                                    Box(
+                                        modifier = Modifier.fillMaxWidth().padding(vertical = 20.dp),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(18.dp),
+                                            color = MaterialTheme.colorScheme.primary,
+                                            strokeWidth = 1.5.dp,
+                                        )
+                                    }
+                                }
+                            }
+                            if (appendFailed) {
+                                item(key = "next-retry") {
+                                    StripRetryRow("Couldn't load the next chapter") {
+                                        appendFailed = false
+                                    }
+                                }
+                            }
+                            val lastLoaded = window.lastOrNull()
+                            if (lastLoaded != null && lastLoaded.chapterIndex == lastIndex) {
+                                item(key = "end") {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(vertical = 36.dp),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Micro(text = "End", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                }
                             }
                         }
                     }
@@ -444,38 +593,46 @@ fun ReaderScreen(
             exit = fadeOut(tween(180)),
         ) {
             ReaderFooter(
-                index = index,
+                index = currentChapter,
                 total = total,
-                onPrevious = { goTo(index - 1) },
-                onNext = { goTo(index + 1) },
+                onPrevious = { jumpToChapter(currentChapter - 1) },
+                onNext = { jumpToChapter(currentChapter + 1) },
             )
         }
     }
 
-    // The edge tabs ride both sides even with the chrome hidden: INDEX on the left,
-    // COMMENTS on the right — each slides its drawer in over the text.
-    if (!indexOpen && !drawerOpen && chapters.isNotEmpty()) {
+    // The edge tabs hide with the chrome: INDEX on the left, COMMENTS on the right,
+    // fading in with the bars on a text tap and out with them.
+    AnimatedVisibility(
+        visible = chromeVisible && !indexOpen && !drawerOpen && chapters.isNotEmpty(),
+        enter = fadeIn(tween(180)),
+        exit = fadeOut(tween(180)),
+        modifier = Modifier.align(Alignment.CenterStart),
+    ) {
         ReaderEdgeTab(
             label = "INDEX",
             dark = false,
             left = true,
-            modifier = Modifier.align(Alignment.CenterStart),
         ) {
             indexOpen = true
         }
     }
-    if (project.onlinePath != null && !indexOpen && !drawerOpen && chapters.isNotEmpty()) {
+    AnimatedVisibility(
+        visible = chromeVisible && project.onlinePath != null && !indexOpen && !drawerOpen && chapters.isNotEmpty(),
+        enter = fadeIn(tween(180)),
+        exit = fadeOut(tween(180)),
+        modifier = Modifier.align(Alignment.CenterEnd),
+    ) {
         ReaderEdgeTab(
             label = "COMMENTS",
             dark = false,
-            modifier = Modifier.align(Alignment.CenterEnd),
         ) {
             drawerTarget = CommentTarget(
                 sourceId = AccountStore.SOURCE_FWN,
                 kind = CommentTarget.CHAPTER,
                 seriesPath = project.onlinePath.orEmpty(),
-                chapterPath = chapters.getOrNull(index)?.uri.orEmpty(),
-                label = chapters.getOrNull(index)?.name.orEmpty(),
+                chapterPath = chapters.getOrNull(currentChapter)?.uri.orEmpty(),
+                label = chapters.getOrNull(currentChapter)?.name.orEmpty(),
             )
             drawerOpen = true
         }
@@ -500,17 +657,55 @@ fun ReaderScreen(
     ) {
         ChapterIndexPanel(
             project = project,
-            currentIndex = index,
+            currentIndex = currentChapter,
             textSizeLevel = textSizeLevel,
             onTextSizeChange = onTextSizeChange,
             onSelect = { selected ->
                 indexOpen = false
-                goTo(selected)
+                jumpToChapter(selected)
             },
             onDismiss = { indexOpen = false },
         )
     }
     }
+}
+
+/** One chapter inside the novel strip's loaded window: its index and its parsed blocks. */
+internal data class NovelLoadedChapter(val chapterIndex: Int, val blocks: List<Block>)
+
+/** Total strip entries (chapter headings + blocks) in [window]. */
+internal fun novelStripCount(window: List<NovelLoadedChapter>): Int =
+    window.sumOf { 1 + it.blocks.size }
+
+/** Strip position of a chapter's heading ([blockIndex] < 0) or one of its blocks; -1 if absent. */
+internal fun novelStripPositionOf(window: List<NovelLoadedChapter>, chapterIndex: Int, blockIndex: Int): Int {
+    var position = 0
+    for (loaded in window) {
+        if (loaded.chapterIndex == chapterIndex) {
+            return if (blockIndex < 0) position else position + 1 + blockIndex
+        }
+        position += 1 + loaded.blocks.size
+    }
+    return -1
+}
+
+/** (chapter, block) at a strip [position]; block is -1 on a chapter heading. Null past the end. */
+internal fun novelStripEntryAt(window: List<NovelLoadedChapter>, position: Int): Pair<Int, Int>? {
+    var remaining = position
+    for (loaded in window) {
+        if (remaining == 0) return loaded.chapterIndex to -1
+        if (remaining <= loaded.blocks.size) return loaded.chapterIndex to remaining - 1
+        remaining -= 1 + loaded.blocks.size
+    }
+    return null
+}
+
+/** Reading position at a strip [position]: a heading reads as its chapter's first block. */
+internal fun novelProgressAt(window: List<NovelLoadedChapter>, position: Int): Pair<Int, Int> {
+    val entry = novelStripEntryAt(window, position)
+        ?: window.lastOrNull()?.let { it.chapterIndex to it.blocks.lastIndex.coerceAtLeast(0) }
+        ?: return 0 to 0
+    return if (entry.second < 0) entry.first to 0 else entry
 }
 
 /** Roughly how many parsed characters stay cached (about 3 MB of text plus block objects). */

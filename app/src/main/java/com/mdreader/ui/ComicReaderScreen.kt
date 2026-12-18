@@ -674,21 +674,31 @@ fun ComicReaderScreen(
             }
         }
 
-        // The edge tabs ride both sides even when the bars are not: INDEX on the left,
-        // COMMENTS on the right — the ways into the drawers without giving up the page.
-        if (!indexOpen && !drawerOpen && window.isNotEmpty()) {
+        // The edge tabs hide with the chrome: INDEX on the left, COMMENTS on the right,
+        // fading in with the bars on a page tap and out with them.
+        AnimatedVisibility(
+            visible = chromeVisible && !indexOpen && !drawerOpen && window.isNotEmpty(),
+            enter = fadeIn(tween(180)),
+            exit = fadeOut(tween(180)),
+            modifier = Modifier.align(Alignment.CenterStart),
+        ) {
             ReaderEdgeTab(
                 label = "INDEX",
                 dark = true,
                 left = true,
-                modifier = Modifier.align(Alignment.CenterStart),
             ) {
                 indexOpen = true
             }
+        }
+        AnimatedVisibility(
+            visible = chromeVisible && !indexOpen && !drawerOpen && window.isNotEmpty(),
+            enter = fadeIn(tween(180)),
+            exit = fadeOut(tween(180)),
+            modifier = Modifier.align(Alignment.CenterEnd),
+        ) {
             ReaderEdgeTab(
                 label = "COMMENTS",
                 dark = true,
-                modifier = Modifier.align(Alignment.CenterEnd),
             ) {
                 drawerTarget = chapterCommentTarget(progressEntry.first)
                 drawerOpen = true
@@ -951,7 +961,7 @@ private fun ChapterEndBlock(chapter: Int, showPrevious: Boolean, onPrevious: () 
 
 /** A failed join at the strip's edge, with its way back. */
 @Composable
-private fun StripRetryRow(text: String, onRetry: () -> Unit) {
+internal fun StripRetryRow(text: String, onRetry: () -> Unit) {
     Box(
         modifier = Modifier.fillMaxWidth().padding(vertical = 20.dp),
         contentAlignment = Alignment.Center,

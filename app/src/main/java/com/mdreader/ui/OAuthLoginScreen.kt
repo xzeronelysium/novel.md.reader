@@ -74,6 +74,8 @@ fun OAuthLoginScreen(
         else -> "https://freewebnovel.com/login"
     }
 
+    androidx.activity.compose.BackHandler { onCancel() }
+
     var webView by remember { mutableStateOf<WebView?>(null) }
     var asuraResult by remember { mutableStateOf<String?>(null) }
     var finished by remember { mutableStateOf(false) }

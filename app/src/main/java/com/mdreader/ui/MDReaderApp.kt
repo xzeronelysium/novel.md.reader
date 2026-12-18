@@ -17,6 +17,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import com.mdreader.data.AccountStore
+import com.mdreader.data.BrowseSort
 import com.mdreader.data.Chapter
 import com.mdreader.data.ChapterSource
 import com.mdreader.data.comments.CommentTarget
@@ -112,6 +113,11 @@ fun MDReaderApp() {
     var commentsUi by remember { mutableStateOf<CommentsUiState?>(null) }
     var showAccounts by remember { mutableStateOf(false) }
     var oauthUi by remember { mutableStateOf<Pair<String, String>?>(null) }
+    // Browse state lives at the root, which never leaves composition: opening a detail
+    // and coming back lands on the same source, listing and scroll place, cache intact.
+    var browseSource by rememberSaveable { mutableStateOf(DockSource.Novel) }
+    var browseSort by rememberSaveable { mutableStateOf(BrowseSort.Latest) }
+    val browseCaches = remember { mutableMapOf<String, BrowseCache>() }
 
     LaunchedEffect(Unit) {
         projects = withContext(Dispatchers.IO) { store.load() }
@@ -850,6 +856,11 @@ fun MDReaderApp() {
         BrowseScreen(
             tab = homeTab,
             onTab = { homeTab = it },
+            source = browseSource,
+            onSource = { browseSource = it },
+            sort = browseSort,
+            onSort = { browseSort = it },
+            caches = browseCaches,
             onOpenHit = { hit ->
                 detailPath = hit.path
                 loadDetail(hit.path, hit.title)

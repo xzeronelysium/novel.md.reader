@@ -36,6 +36,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -87,6 +88,19 @@ private const val BROWSE_TTL_MS = 5 * 60 * 1000L
 /** Items from the grid's end at which the next page starts loading: three rows of head start,
  *  so a slow source (a challenge page, a rate gate) loads while the reader is still reading. */
 private const val PREFETCH_ITEMS = 9
+
+/**
+ * One listing's place, kept for the screen's lifetime: every page loaded so far and where
+ * the reader was standing in it. Returning from a detail page lands back exactly there —
+ * same source, same scroll, no refetch (the client memos cover the network if it expires).
+ */
+class BrowseCache {
+    var hits: List<DockHit> = emptyList()
+    var page: Int = 0
+    var hasNext: Boolean = false
+    var firstIndex: Int = 0
+    var firstOffset: Int = 0
+}
 
 /**
  * The Library | Browse switch beside either title: plain words, the chosen one inked with a
@@ -148,14 +162,18 @@ private fun QuietTab(label: String, selected: Boolean, description: String, onCl
 fun BrowseScreen(
     tab: HomeTab,
     onTab: (HomeTab) -> Unit,
+    source: DockSource,
+    onSource: (DockSource) -> Unit,
+    sort: BrowseSort,
+    onSort: (BrowseSort) -> Unit,
+    caches: MutableMap<String, BrowseCache>,
     onOpenHit: (NovelHit) -> Unit,
     onOpenComic: (ComicSource, com.mdreader.data.comics.ComicHit) -> Unit,
     onImportFolder: () -> Unit,
     snackbarHostState: SnackbarHostState,
 ) {
-    var source by rememberSaveable { mutableStateOf(DockSource.Novel) }
-    var sort by rememberSaveable { mutableStateOf(BrowseSort.Latest) }
     var searchActive by rememberSaveable { mutableStateOf(false) }
+    androidx.activity.compose.BackHandler { onTab(HomeTab.Library) }
     val scheme = MaterialTheme.colorScheme
     // The grid ends exactly where the idle dock begins, so the last row is never covered.
     val dockClearance = AddNovelDockIdleHeight + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
@@ -186,7 +204,7 @@ fun BrowseScreen(
                         label = sourceLabel(option),
                         selected = option == source,
                         description = "Browse ${sourceName(option)}",
-                        onClick = { source = option },
+                        onClick = { onSource(option) },
                     )
                 }
                 Spacer(Modifier.weight(1f))
@@ -195,7 +213,7 @@ fun BrowseScreen(
                         label = option.label,
                         selected = option == sort,
                         description = if (option == BrowseSort.Latest) "Show latest releases" else "Show most popular",
-                        onClick = { sort = option },
+                        onClick = { onSort(option) },
                     )
                 }
             }
@@ -206,6 +224,7 @@ fun BrowseScreen(
                 BrowseGrid(
                     source = source,
                     sort = sort,
+                    cache = caches.getOrPut("$source|$sort") { BrowseCache() },
                     onOpenHit = onOpenHit,
                     onOpenComic = onOpenComic,
                     modifier = Modifier.fillMaxWidth().weight(1f),
@@ -307,16 +326,17 @@ private fun sourceName(source: DockSource): String = when (source) {
 private fun BrowseGrid(
     source: DockSource,
     sort: BrowseSort,
+    cache: BrowseCache,
     onOpenHit: (NovelHit) -> Unit,
     onOpenComic: (ComicSource, com.mdreader.data.comics.ComicHit) -> Unit,
     modifier: Modifier = Modifier,
     contentPadding: PaddingValues,
 ) {
     val scheme = MaterialTheme.colorScheme
-    var hits by remember { mutableStateOf(emptyList<DockHit>()) }
-    var page by remember { mutableIntStateOf(0) }
-    var hasNext by remember { mutableStateOf(false) }
-    var loading by remember { mutableStateOf(true) }
+    var hits by remember { mutableStateOf(cache.hits) }
+    var page by remember { mutableIntStateOf(cache.page) }
+    var hasNext by remember { mutableStateOf(cache.hasNext) }
+    var loading by remember { mutableStateOf(cache.page == 0) }
     var loadingMore by remember { mutableStateOf(false) }
     var refreshing by remember { mutableStateOf(false) }
     var appendFailed by remember { mutableStateOf(false) }
@@ -337,6 +357,9 @@ private fun BrowseGrid(
             page = next
             // A page that adds nothing is the end, whatever the site's pager claims.
             hasNext = more && unseen.isNotEmpty()
+            cache.hits = hits
+            cache.page = page
+            cache.hasNext = hasNext
             appendFailed = false
             error = null
         } catch (e: CancellationException) {
@@ -349,6 +372,17 @@ private fun BrowseGrid(
     }
 
     LaunchedEffect(source, sort, tick) {
+        // A listing restored from its cache is already loaded (pages and scroll place alike);
+        // only a pull-to-refresh (tick > 0) goes back to the site.
+        if (cache.page >= 1 && tick == 0) {
+            loading = false
+            return@LaunchedEffect
+        }
+        cache.hits = emptyList()
+        cache.page = 0
+        cache.hasNext = false
+        cache.firstIndex = 0
+        cache.firstOffset = 0
         hits = emptyList()
         page = 0
         hasNext = false
@@ -360,7 +394,16 @@ private fun BrowseGrid(
         refreshing = false
     }
 
-    val gridState = rememberLazyGridState()
+    val gridState = rememberLazyGridState(
+        initialFirstVisibleItemIndex = cache.firstIndex,
+        initialFirstVisibleItemScrollOffset = cache.firstOffset,
+    )
+    DisposableEffect(gridState) {
+        onDispose {
+            cache.firstIndex = gridState.firstVisibleItemIndex
+            cache.firstOffset = gridState.firstVisibleItemScrollOffset
+        }
+    }
     val nearEnd by remember {
         derivedStateOf {
             val last = gridState.layoutInfo.visibleItemsInfo.lastOrNull()

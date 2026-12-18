@@ -1,6 +1,12 @@
 package com.mdreader
 
+import com.mdreader.md.Block
 import com.mdreader.ui.LoadedChapter
+import com.mdreader.ui.NovelLoadedChapter
+import com.mdreader.ui.novelProgressAt
+import com.mdreader.ui.novelStripCount
+import com.mdreader.ui.novelStripEntryAt
+import com.mdreader.ui.novelStripPositionOf
 import com.mdreader.ui.ordinalOf
 import com.mdreader.ui.progressAt
 import com.mdreader.ui.stripCount
@@ -50,6 +56,28 @@ class ComicStripMathTest {
         // Past the end (the sign-off block) the position stays on the last page.
         assertEquals(3 to 0, progressAt(window, 99))
         assertEquals(0 to 0, progressAt(emptyList(), 0))
+    }
+
+    @Test
+    fun `novel strip counts headings like the comic strip`() {
+        fun blocks(n: Int) = List(n) { Block.Paragraph(emptyList()) }
+        // Strip layout: heading, b0, b1, heading, b0.
+        val window = listOf(
+            NovelLoadedChapter(2, blocks(2)),
+            NovelLoadedChapter(3, blocks(1)),
+        )
+
+        assertEquals(5, novelStripCount(window))
+        assertEquals(0, novelStripPositionOf(window, 2, -1))
+        assertEquals(2, novelStripPositionOf(window, 2, 1))
+        assertEquals(3, novelStripPositionOf(window, 3, -1))
+        assertEquals(4, novelStripPositionOf(window, 3, 0))
+        assertEquals(-1, novelStripPositionOf(window, 9, 0))
+        assertEquals(2 to -1, novelStripEntryAt(window, 0))
+        assertEquals(3 to 0, novelStripEntryAt(window, 4))
+        assertEquals(2 to 0, novelProgressAt(window, 0))
+        assertEquals(3 to 0, novelProgressAt(window, 99))
+        assertEquals(0 to 0, novelProgressAt(emptyList(), 0))
     }
 
     @Test
