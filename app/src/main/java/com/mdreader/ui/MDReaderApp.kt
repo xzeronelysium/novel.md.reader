@@ -16,8 +16,11 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
+import com.mdreader.data.AccountStore
 import com.mdreader.data.Chapter
 import com.mdreader.data.ChapterSource
+import com.mdreader.data.comments.CommentTarget
+import com.mdreader.data.comments.CommentsRepository
 import com.mdreader.data.ProjectKind
 import com.mdreader.data.comics.ComicChallengeException
 import com.mdreader.data.comics.ComicChapter
@@ -104,6 +107,10 @@ fun MDReaderApp() {
     // Saving a comic to the user's own storage folder: the folder, and the job doing the writing.
     var comicSave by remember { mutableStateOf(ComicSaveState()) }
     var comicSaveJob by remember { mutableStateOf<Job?>(null) }
+    // Comment threads and connected accounts, shared by every screen that opens them.
+    val commentsRepo = remember { CommentsRepository(context.applicationContext) }
+    var commentsUi by remember { mutableStateOf<CommentsUiState?>(null) }
+    var showAccounts by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
         projects = withContext(Dispatchers.IO) { store.load() }
@@ -464,6 +471,7 @@ fun MDReaderApp() {
             details = seedDetails,
             chapters = seed?.chapters?.map { ComicChapter(title = it.name, path = it.uri) } ?: emptyList(),
             coverUrl = hit.cover.ifEmpty { seed?.coverUrl.orEmpty() },
+            remoteId = hit.remoteId,
             loading = seedDetails == null,
             chaptersLoading = seed != null,
             inLibrary = seed != null,
@@ -494,6 +502,7 @@ fun MDReaderApp() {
                         title = details.title,
                         details = details,
                         coverUrl = hit.cover,
+                        remoteId = details.remoteId.ifEmpty { hit.remoteId },
                         chaptersLoading = true,
                         loading = false,
                         inLibrary = saved != null,
@@ -526,6 +535,7 @@ fun MDReaderApp() {
                         details = details,
                         chapters = chapters,
                         coverUrl = hit.cover,
+                        remoteId = details.remoteId.ifEmpty { hit.remoteId },
                         loading = false,
                         inLibrary = saved != null,
                         project = project,
@@ -631,7 +641,15 @@ fun MDReaderApp() {
         }
     }
 
-    if (comicReading != null) {
+    if (commentsUi != null) {
+        val ui = commentsUi!!
+        CommentsScreen(
+            state = ui,
+            repository = commentsRepo,
+            onBack = { commentsUi = null },
+            onOpenAccount = { showAccounts = true },
+        )
+    } else if (comicReading != null) {
         val reading = comicReading!!
         val source = ComicSources.byId(reading.sourceId) ?: ComicSources.all.first()
         ComicReaderScreen(
@@ -653,6 +671,29 @@ fun MDReaderApp() {
                     store.setProgress(reading.id, progress)
                     store.recordHistory(historyOf(reading, progress))
                 }
+            },
+            onOpenComments = { ci ->
+                val chapter = reading.chapters.getOrNull(ci)
+                val series = reading.onlinePath.orEmpty()
+                commentsUi = CommentsUiState(
+                    target = if (reading.sourceId == AccountStore.SOURCE_ASURA) {
+                        CommentTarget(
+                            sourceId = AccountStore.SOURCE_ASURA,
+                            kind = CommentTarget.CHAPTER,
+                            seriesPath = series,
+                            chapterPath = chapter?.uri.orEmpty(),
+                            label = chapter?.name.orEmpty(),
+                        )
+                    } else {
+                        CommentTarget(
+                            sourceId = reading.sourceId.orEmpty(),
+                            kind = CommentTarget.SERIES,
+                            seriesPath = series,
+                            label = reading.name,
+                        )
+                    },
+                    dark = true,
+                )
             },
         )
     } else if (comicDetail != null) {
@@ -703,6 +744,18 @@ fun MDReaderApp() {
                     comicStart = store.progress(project.id)?.remapTo(project.chapters)
                     comicReading = project
                 }
+            },
+            onOpenComments = {
+                commentsUi = CommentsUiState(
+                    target = CommentTarget(
+                        sourceId = page.sourceId.orEmpty(),
+                        kind = CommentTarget.SERIES,
+                        seriesPath = page.path,
+                        remoteId = page.remoteId,
+                        label = page.title,
+                    ),
+                    dark = true,
+                )
             },
         )
     } else if (openProject == null && authorPage != null) {
@@ -762,6 +815,19 @@ fun MDReaderApp() {
                 val project = detail.project ?: return@NovelDetailScreen
                 previewStart = store.progress(project.id)?.remapTo(project.chapters)
                 preview = project
+            },
+            onOpenComments = {
+                detailPath?.let { path ->
+                    commentsUi = CommentsUiState(
+                        target = CommentTarget(
+                            sourceId = AccountStore.SOURCE_FWN,
+                            kind = CommentTarget.SERIES,
+                            seriesPath = path,
+                            label = detail.details?.title.orEmpty(),
+                        ),
+                        dark = false,
+                    )
+                }
             },
             onToggleOrder = {
                 val project = detail.project ?: return@NovelDetailScreen
@@ -876,6 +942,7 @@ fun MDReaderApp() {
             },
             tab = homeTab,
             onTab = { homeTab = it },
+            onAccount = { showAccounts = true },
         )
     } else {
         ReaderScreen(
@@ -903,6 +970,10 @@ fun MDReaderApp() {
                 }
             },
         )
+    }
+
+    if (showAccounts) {
+        AccountsSheet(repository = commentsRepo, onDismiss = { showAccounts = false })
     }
 }
 

@@ -51,6 +51,8 @@ data class NovelDetails(
     /** The site's score out of 5 to one decimal, or empty when nobody has voted yet. */
     val rating: String = "",
     val votes: Int = 0,
+    /** The novel's numeric article id from the page config (comments target it). */
+    val articleId: Int = 0,
 )
 
 /**
@@ -158,7 +160,23 @@ object FreeWebNovelParser {
                 ?.let(::sitePath)?.takeIf(::isAuthorPath).orEmpty(),
             rating = rating,
             votes = if (rating.isEmpty()) 0 else votes,
+            articleId = articleIdOf(html),
         )
+    }
+
+    /** The numeric article id the page's own config carries (`articleId: 1427`). */
+    fun articleIdOf(html: String): Int =
+        Regex("articleId\\D{0,4}(\\d+)").find(html)?.groupValues?.get(1)?.toIntOrNull() ?: 0
+
+    /**
+     * (articleId, chapterId) from a chapter page's config. The chapter id is the bare-number
+     * config value (`chapterId: 877301`), distinct from the quoted chapter-number string
+     * another config block carries.
+     */
+    fun chapterConfig(html: String): Pair<Int, Int>? {
+        val articleId = articleIdOf(html)
+        val chapterId = Regex("chapterId:\\s*(\\d+)").find(html)?.groupValues?.get(1)?.toIntOrNull()
+        return if (articleId > 0 && chapterId != null) articleId to chapterId else null
     }
 
     fun parseAuthorPage(html: String, authorPath: String, page: Int): AuthorListing {

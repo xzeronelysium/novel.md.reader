@@ -112,6 +112,7 @@ fun ComicReaderScreen(
     onModeChange: (Boolean) -> Unit = {},
     onBack: () -> Unit,
     onProgress: (Progress) -> Unit,
+    onOpenComments: (Int) -> Unit = {},
 ) {
     val context = LocalContext.current.applicationContext
     val chapters = project.chapters
@@ -577,6 +578,23 @@ fun ComicReaderScreen(
                 ) {
                     Text(
                         text = "INDEX",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = ComicSkin.Ink,
+                    )
+                }
+                Spacer(Modifier.width(10.dp))
+                Box(
+                    modifier = Modifier
+                        .clickable(enabled = window.isNotEmpty()) { onOpenComments(progressEntry.first) }
+                        .border(1.dp, ComicSkin.LineSoft)
+                        .padding(horizontal = 12.dp, vertical = 6.dp)
+                        .semantics {
+                            contentDescription = "Open chapter comments"
+                            role = Role.Button
+                        },
+                ) {
+                    Text(
+                        text = "COMMENTS",
                         style = MaterialTheme.typography.labelSmall,
                         color = ComicSkin.Ink,
                     )

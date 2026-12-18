@@ -35,6 +35,8 @@ data class ComicHit(
     val path: String,
     val meta: String = "",
     val cover: String = "",
+    /** The site's numeric series id when the listing carries one (Asura comment targeting). */
+    val remoteId: String = "",
 )
 
 data class ComicSearchPage(
@@ -50,6 +52,8 @@ data class ComicDetails(
     val description: String = "",
     val genres: List<String> = emptyList(),
     val cover: String = "",
+    /** The site's numeric series id when the page carries one (Asura comment targeting). */
+    val remoteId: String = "",
 )
 
 /** A chapter as the source lists it: its own title and the path the reader fetches. */

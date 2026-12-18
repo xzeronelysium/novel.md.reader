@@ -50,19 +50,23 @@ internal class ChallengeSession(
 
     suspend fun post(url: String, body: String, gate: RateGate): String = request(url, body, gate)
 
+    /** A form-encoded POST (login and comment forms), through the same challenge pipeline. */
+    suspend fun postForm(url: String, body: String, gate: RateGate): String =
+        request(url, body, gate, form = true)
+
     /** One request; on a challenge, solve once for the whole host and retry. */
-    private suspend fun request(url: String, body: String?, gate: RateGate): String {
+    private suspend fun request(url: String, body: String?, gate: RateGate, form: Boolean = false): String {
         if (primeHomepage && !primed) {
             primed = true
             solveChallenge("$origin/")
         }
         try {
-            return call(url, body, gate)
+            return call(url, body, gate, form)
         } catch (e: ComicChallengeException) {
-            return solveAndRetry(url, body, gate, e)
+            return solveAndRetry(url, body, gate, form, e)
         } catch (e: ComicException) {
             // A cold jar gets a decoy 404; one solve + retry is the same move as a challenge.
-            if (decoyNotFound && e.message?.contains("404") == true) return solveAndRetry(url, body, gate, e)
+            if (decoyNotFound && e.message?.contains("404") == true) return solveAndRetry(url, body, gate, form, e)
             throw e
         }
     }
@@ -71,12 +75,13 @@ internal class ChallengeSession(
         url: String,
         body: String?,
         gate: RateGate,
+        form: Boolean,
         cause: Exception,
     ): String {
         forgetClearance()
         solveChallenge(if (body == null) url else "$origin/")
         return try {
-            call(url, body, gate)
+            call(url, body, gate, form)
         } catch (retry: ComicChallengeException) {
             throw ComicException(
                 "$label is showing a browser check this device can't pass. Open " +
@@ -91,10 +96,12 @@ internal class ChallengeSession(
         }
     }
 
-    private suspend fun call(url: String, body: String?, gate: RateGate): String {
+    private suspend fun call(url: String, body: String?, gate: RateGate, form: Boolean = false): String {
         gate.pass()
         return if (body == null) {
             ComicOkHttp.get(url, headers())
+        } else if (form) {
+            ComicOkHttp.postForm(url, body, headers())
         } else {
             ComicOkHttp.postJson(url, body, headers())
         }

@@ -70,6 +70,41 @@ internal object ComicOkHttp {
     suspend fun postJson(url: String, body: String, headers: Map<String, String> = emptyMap()): String =
         execute("POST", url, headers, body, "application/json")
 
+    /** A form-encoded POST (BatCave's comment and login forms), through the same pipeline. */
+    suspend fun postForm(url: String, body: String, headers: Map<String, String> = emptyMap()): String =
+        execute("POST", url, headers, body, "application/x-www-form-urlencoded")
+
+    /**
+     * One raw exchange answering with its HTTP status and body instead of throwing on an
+     * error status — for APIs whose error payloads carry the message worth showing
+     * (a failed login, a refused comment). Challenge pages still throw, as elsewhere.
+     */
+    suspend fun call(
+        method: String,
+        url: String,
+        headers: Map<String, String> = emptyMap(),
+        body: String? = null,
+        contentType: String = "application/json",
+    ): Pair<Int, String> = withContext(Dispatchers.IO) {
+        val request = buildRequest(method, url, headers, body, contentType)
+        try {
+            client.newCall(request).execute().use { response ->
+                val text = response.body?.string().orEmpty()
+                if (response.header("cf-mitigated")?.equals("challenge", true) == true) {
+                    throw ComicChallengeException("The site wants JavaScript before it shows content.")
+                }
+                if (text.length > MAX_BYTES) throw ComicException("The response was unexpectedly large.")
+                response.code to text
+            }
+        } catch (e: ComicException) {
+            throw e
+        } catch (e: ComicChallengeException) {
+            throw e
+        } catch (e: IOException) {
+            throw ComicException("Couldn't reach the site. Check your connection.", e)
+        }
+    }
+
     /**
      * One image, inline or remote. BatCave serves some covers as `data:image/...;base64,...`
      * URLs; those decode in place, and anything that is not https answers null instead of
@@ -109,17 +144,17 @@ internal object ComicOkHttp {
         }.getOrNull()
     }
 
-    private suspend fun execute(
+    private fun buildRequest(
         method: String,
         url: String,
         headers: Map<String, String>,
         body: String?,
         mediaType: String,
-    ): String = withContext(Dispatchers.IO) {
+    ): Request {
         val builder = baseRequest(url, headers)
-        val request = if (method == "POST") {
+        return if (method == "POST") {
             builder
-                .header("Origin", ComicSources.byId("batcave")?.origin.orEmpty())
+                .header("Origin", originOf(url))
                 .header("X-Requested-With", "XMLHttpRequest")
                 .header("Sec-Fetch-Dest", "empty")
                 .header("Sec-Fetch-Mode", "cors")
@@ -135,6 +170,22 @@ internal object ComicOkHttp {
                 .get()
                 .build()
         }
+    }
+
+    /** The Origin a browser on this site would send: the request URL's own scheme and host. */
+    private fun originOf(url: String): String = runCatching {
+        val parsed = java.net.URL(url)
+        "${parsed.protocol}://${parsed.host}"
+    }.getOrDefault("")
+
+    private suspend fun execute(
+        method: String,
+        url: String,
+        headers: Map<String, String>,
+        body: String?,
+        mediaType: String,
+    ): String = withContext(Dispatchers.IO) {
+        val request = buildRequest(method, url, headers, body, mediaType)
         try {
             client.newCall(request).execute().use { response ->
                 val text = response.body?.string().orEmpty()

@@ -2,6 +2,8 @@ package com.mdreader.data.comics
 
 import android.content.Context
 import com.mdreader.data.BrowseSort
+import com.mdreader.data.comments.CommentEntry
+import org.jsoup.nodes.Element
 import org.json.JSONObject
 import java.net.URLEncoder
 
@@ -73,6 +75,35 @@ object BatCaveSource : ComicSource {
             gate,
         )
         return BatCaveParser.parsePageImages(json)
+    }
+
+    /** The series page as served (comments and their form live there), through the session. */
+    suspend fun seriesHtml(seriesPath: String): String = session.get(url(seriesPath), gate)
+
+    /** A form-encoded POST through the session (comment and login forms). */
+    suspend fun postForm(targetUrl: String, formBody: String): String =
+        session.postForm(targetUrl, formBody, gate)
+
+    /**
+     * Logs in with the site's own form (username + password); the session cookies the site
+     * sets are the session, kept by the shared cookie store. Verified by the username
+     * turning up in the header, the way the site itself shows a signed-in member.
+     */
+    suspend fun login(username: String, password: String): Boolean {
+        val body = "login_name=${URLEncoder.encode(username, "UTF-8")}" +
+            "&login_password=${URLEncoder.encode(password, "UTF-8")}" +
+            "&login=submit"
+        session.postForm("$origin/index.php?do=login", body, gate)
+        val home = runCatching { session.get("$origin/", gate) }.getOrDefault("")
+        return home.contains("/user/$username/", ignoreCase = true)
+    }
+
+    /** Logs out and drops every stored cookie for the host (the challenge re-clears itself). */
+    suspend fun logout() {
+        runCatching { session.get("$origin/index.php?action=logout", gate) }
+        val manager = android.webkit.CookieManager.getInstance()
+        manager.removeAllCookies(null)
+        manager.flush()
     }
 
     override fun imageHeaders(url: String): Map<String, String> = mapOf("Referer" to "$origin/")
@@ -293,6 +324,91 @@ object BatCaveParser {
         }
         if (end < 0) return null
         return runCatching { JSONObject(html.substring(brace, end)) }.getOrNull()
+    }
+
+    /** The series page comment form's hidden state, scraped fresh before posting. */
+    data class CommentForm(val postId: String, val userHash: String, val question: String?)
+
+    fun commentForm(html: String): CommentForm? {
+        val doc = org.jsoup.Jsoup.parse(html)
+        val form = doc.selectFirst("#dle-comments-form") ?: return null
+        val postId = form.selectFirst("input[name=post_id]")?.attr("value").orEmpty()
+        if (postId.isEmpty()) return null
+        return CommentForm(
+            postId = postId,
+            userHash = form.selectFirst("input[name=user_hash]")?.attr("value").orEmpty(),
+            question = doc.selectFirst("#dle-question")?.text()?.trim()?.takeIf { it.isNotEmpty() },
+        )
+    }
+
+    /**
+     * The series page's server-rendered comment tree. Replies nest as items inside their
+     * parent item, so each entry's replies are the items whose nearest item ancestor is it.
+     */
+    fun parseComments(html: String, origin: String): List<CommentEntry> {
+        val doc = org.jsoup.Jsoup.parse(html, origin)
+        val scoped = doc.select("#dle-comments-list li.comments-tree-item")
+        val items = scoped.ifEmpty { doc.select("li.comments-tree-item") }
+        fun nearestItemAncestor(el: Element): Element? =
+            el.parents().firstOrNull { it.tagName() == "li" && it.hasClass("comments-tree-item") }
+        fun build(item: Element): CommentEntry {
+            val own = item.selectFirst(".comment-item") ?: item
+            val main = own.selectFirst(".comment-item__main")
+            val avatarRaw = own.selectFirst(".js-comm-avatar img")?.let {
+                it.attr("data-src").ifBlank { it.attr("src") }
+            }.orEmpty()
+            return CommentEntry(
+                id = item.id().substringAfterLast('-'),
+                author = own.selectFirst(".js-comm-author a")?.text()?.trim().orEmpty(),
+                avatarUrl = when {
+                    avatarRaw.isEmpty() || avatarRaw.startsWith("data:") -> null
+                    avatarRaw.startsWith("//") -> "https:$avatarRaw"
+                    avatarRaw.startsWith("/") -> origin + avatarRaw
+                    else -> avatarRaw
+                },
+                text = main?.text()?.trim().orEmpty(),
+                createdLabel = own.selectFirst(".comment-item__date")?.text()?.trim().orEmpty(),
+                upvotes = own.selectFirst(".ratingplus")?.text()?.trim()?.removePrefix("+")?.toIntOrNull() ?: 0,
+                spoiler = main?.selectFirst("[class*=spoiler]") != null,
+                replies = items.filter { nearestItemAncestor(it) == item }.map { build(it) },
+            )
+        }
+        return items.filter { nearestItemAncestor(it) == null }.map { build(it) }
+    }
+
+    /**
+     * The anti-bot question DLE puts to guest commenters ("How many days are in a week?
+     * (in numbers)", small sums). Answers the shapes that admit one; null when unsure —
+     * guessing wrong just earns the site's rejection, so only confident answers are offered.
+     */
+    fun solveQuestion(text: String): String? {
+        val lower = text.lowercase()
+        val knownRegex = listOf(
+            Regex("days?[^.]*\\bweek\\b") to "7",
+            Regex("months?[^.]*\\byear\\b") to "12",
+            Regex("hours?[^.]*\\bday\\b") to "24",
+            Regex("minutes?[^.]*\\bhour\\b") to "60",
+            Regex("seconds?[^.]*\\bminute\\b") to "60",
+        )
+        knownRegex.firstOrNull { it.first.containsMatchIn(lower) }?.let { return it.second }
+        val known = listOf(
+            "legs on a spider" to "8",
+            "colors of the rainbow" to "7",
+            "continents" to "7",
+            "planets" to "8",
+        )
+        known.firstOrNull { lower.contains(it.first) }?.let { return it.second }
+        val match = Regex("(\\d+)\\s*([+\\-*/x×])\\s*(\\d+)").find(lower) ?: return null
+        val a = match.groupValues[1].toDoubleOrNull() ?: return null
+        val b = match.groupValues[3].toDoubleOrNull() ?: return null
+        val result = when (match.groupValues[2]) {
+            "+" -> a + b
+            "-" -> a - b
+            "*", "x", "×" -> a * b
+            "/" -> if (b == 0.0) return null else a / b
+            else -> return null
+        }
+        return if (result == result.toLong().toDouble()) result.toLong().toString() else null
     }
 
     private fun path(href: String, origin: String): String? = when {

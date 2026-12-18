@@ -43,6 +43,10 @@ object AsuraSource : ComicSource {
         return AsuraParser.parseBrowse(session.get("$origin/browse/comics?$query", gate), origin, page)
     }
 
+    /** The chapter's numeric id from its reader page, which the comments API targets. */
+    suspend fun chapterId(chapterPath: String): String? =
+        AsuraParser.chapterId(session.get(resolve(chapterPath), gate), origin)
+
     override suspend fun details(path: String): ComicDetails =
         AsuraParser.parseDetails(session.get(resolve(path), gate), origin)
 

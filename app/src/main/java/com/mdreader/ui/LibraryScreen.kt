@@ -127,6 +127,7 @@ fun LibraryScreen(
     onRemove: (Project) -> Unit,
     tab: HomeTab,
     onTab: (HomeTab) -> Unit,
+    onAccount: () -> Unit,
 ) {
     var pendingRemoval by remember { mutableStateOf<Project?>(null) }
     var searchActive by rememberSaveable { mutableStateOf(false) }
@@ -161,6 +162,7 @@ fun LibraryScreen(
             LibraryHeader(
                 novelCount = projects.size,
                 onHistory = { historyOpen = true },
+                onAccount = onAccount,
                 tab = tab,
                 onTab = onTab,
             )
@@ -356,7 +358,13 @@ fun LibraryScreen(
 }
 
 @Composable
-private fun LibraryHeader(novelCount: Int, onHistory: () -> Unit, tab: HomeTab, onTab: (HomeTab) -> Unit) {
+private fun LibraryHeader(
+    novelCount: Int,
+    onHistory: () -> Unit,
+    onAccount: () -> Unit,
+    tab: HomeTab,
+    onTab: (HomeTab) -> Unit,
+) {
     Column(modifier = Modifier.padding(horizontal = ScreenPad)) {
         Spacer(Modifier.height(16.dp))
 
@@ -377,7 +385,19 @@ private fun LibraryHeader(novelCount: Int, onHistory: () -> Unit, tab: HomeTab, 
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Micro(text = "${novelCount.toString().padStart(2, '0')} titles")
-                Spacer(Modifier.width(16.dp))
+                Spacer(Modifier.width(14.dp))
+                Micro(
+                    text = "Account",
+                    accent = true,
+                    modifier = Modifier
+                        .clickable(onClick = onAccount)
+                        .padding(vertical = 4.dp)
+                        .semantics {
+                            contentDescription = "Open accounts"
+                            role = Role.Button
+                        },
+                )
+                Spacer(Modifier.width(14.dp))
                 Micro(
                     text = "History",
                     accent = true,

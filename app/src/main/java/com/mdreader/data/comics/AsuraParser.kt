@@ -49,6 +49,7 @@ object AsuraParser {
                     "$chapters chapters",
                 ).filter { it.isNotBlank() }.joinToString(" · "),
                 cover = item.optString("cover").trim(),
+                remoteId = item.optString("id").ifEmpty { item.optString("series_id") },
             )
         }
         val meta = root.optJSONObject("meta")
@@ -91,6 +92,7 @@ object AsuraParser {
                     .filter { it.isNotEmpty() }
                     .joinToString(" · "),
                 cover = card.selectFirst("img")?.absUrl("src").orEmpty(),
+                remoteId = card.attr("data-series-id"),
             )
         }
         // The pager links each page by its aria label; a full grid also implies a fuller one after.
@@ -126,7 +128,14 @@ object AsuraParser {
             description = description,
             genres = genres,
             cover = cover,
+            remoteId = astroValue(doc, "seriesId").orEmpty(),
         )
+    }
+
+    /** The chapter's numeric id from its reader island props, for the comments API. */
+    fun chapterId(html: String, origin: String): String? {
+        val doc = Jsoup.parse(html, origin)
+        return astroValue(doc, "chapterId")?.takeIf { it.isNotEmpty() && it != "0" }
     }
 
     /**

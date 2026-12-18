@@ -39,6 +39,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -66,6 +70,8 @@ data class ComicDetailState(
     val title: String = "",
     /** The search hit's cover, so the poster renders before details arrive. */
     val coverUrl: String = "",
+    /** The site's numeric series id when known (comment targeting). */
+    val remoteId: String = "",
     val details: ComicDetails? = null,
     val chapters: List<ComicChapter> = emptyList(),
     /** True from the moment details render until the chapter list lands. */
@@ -118,6 +124,7 @@ fun ComicDetailScreen(
     onPickStorage: () -> Unit,
     onSave: (Int?) -> Unit,
     onStopSave: () -> Unit,
+    onOpenComments: () -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
     BackHandler { onBack() }
@@ -335,6 +342,27 @@ fun ComicDetailScreen(
                                         }
                                     }
                                 }
+                            }
+
+                            Box(
+                                modifier = Modifier
+                                    .padding(horizontal = ScreenPad)
+                                    .padding(top = 12.dp)
+                                    .fillMaxWidth()
+                                    .border(1.dp, scheme.onSurface)
+                                    .clickable(onClick = onOpenComments)
+                                    .padding(vertical = 14.dp)
+                                    .semantics {
+                                        contentDescription = "Open comments"
+                                        role = Role.Button
+                                    },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = "COMMENTS",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = scheme.onSurface,
+                                )
                             }
 
                             StorageSection(

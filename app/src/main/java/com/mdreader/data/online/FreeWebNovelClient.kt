@@ -138,6 +138,10 @@ object FreeWebNovelClient {
         return parsed
     }
 
+    /** (articleId, chapterId) from a chapter page's config, for its comment thread. */
+    suspend fun loadChapterConfig(path: String): Pair<Int, Int>? =
+        FreeWebNovelParser.chapterConfig(get(path))
+
     suspend fun loadChapter(path: String): List<Block> {
         require(FreeWebNovelParser.isChapterPath(path)) { "Not a chapter path: $path" }
         return FreeWebNovelParser.parseChapter(get(path))

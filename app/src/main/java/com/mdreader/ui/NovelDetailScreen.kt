@@ -161,6 +161,7 @@ fun NovelDetailScreen(
     onRetry: () -> Unit,
     onRead: (Int) -> Unit,
     onContinue: () -> Unit,
+    onOpenComments: () -> Unit,
     onToggleLibrary: () -> Unit,
     onToggleOrder: () -> Unit,
     onRefresh: () -> Unit,
@@ -262,6 +263,7 @@ fun NovelDetailScreen(
                             onAuthor = onAuthor,
                             onRead = onRead,
                             onContinue = onContinue,
+                            onOpenComments = onOpenComments,
                             onToggleLibrary = onToggleLibrary,
                             downloaded = downloaded,
                             download = download,
@@ -428,6 +430,7 @@ private fun Header(
     onAuthor: () -> Unit,
     onRead: (Int) -> Unit,
     onContinue: () -> Unit,
+    onOpenComments: () -> Unit,
     onToggleLibrary: () -> Unit,
     downloaded: Set<String>,
     download: DownloadProgress,
@@ -564,6 +567,26 @@ private fun Header(
                 style = MaterialTheme.typography.labelLarge,
                 color = scheme.background,
                 fontWeight = FontWeight.SemiBold,
+            )
+        }
+        Box(
+            modifier = Modifier
+                .padding(horizontal = ScreenPad)
+                .padding(top = 12.dp)
+                .fillMaxWidth()
+                .border(1.dp, scheme.onSurface)
+                .clickable(onClick = onOpenComments)
+                .padding(vertical = 14.dp)
+                .semantics {
+                    contentDescription = "Open comments"
+                    role = Role.Button
+                },
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = "COMMENTS",
+                style = MaterialTheme.typography.labelLarge,
+                color = scheme.onSurface,
             )
         }
         LibraryActions(
