@@ -682,29 +682,7 @@ fun MDReaderApp() {
                     store.recordHistory(historyOf(reading, progress))
                 }
             },
-            onOpenComments = { ci ->
-                val chapter = reading.chapters.getOrNull(ci)
-                val series = reading.onlinePath.orEmpty()
-                commentsUi = CommentsUiState(
-                    target = if (reading.sourceId == AccountStore.SOURCE_ASURA) {
-                        CommentTarget(
-                            sourceId = AccountStore.SOURCE_ASURA,
-                            kind = CommentTarget.CHAPTER,
-                            seriesPath = series,
-                            chapterPath = chapter?.uri.orEmpty(),
-                            label = chapter?.name.orEmpty(),
-                        )
-                    } else {
-                        CommentTarget(
-                            sourceId = reading.sourceId.orEmpty(),
-                            kind = CommentTarget.SERIES,
-                            seriesPath = series,
-                            label = reading.name,
-                        )
-                    },
-                    dark = true,
-                )
-            },
+            onOpenAccount = { showAccounts = true },
         )
     } else if (comicDetail != null) {
         val page = comicDetail!!
@@ -979,6 +957,7 @@ fun MDReaderApp() {
                     store.recordHistory(historyOf(openProject, progress))
                 }
             },
+            onOpenAccount = { showAccounts = true },
         )
     }
 

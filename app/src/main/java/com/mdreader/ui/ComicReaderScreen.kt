@@ -76,8 +76,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import com.mdreader.data.AccountStore
 import com.mdreader.data.Chapter
 import com.mdreader.data.Progress
+import com.mdreader.data.comments.CommentTarget
+import com.mdreader.data.comments.CommentsRepository
 import com.mdreader.data.Project
 import com.mdreader.data.comics.ComicCache
 import com.mdreader.data.comics.ComicStorage
@@ -112,7 +115,7 @@ fun ComicReaderScreen(
     onModeChange: (Boolean) -> Unit = {},
     onBack: () -> Unit,
     onProgress: (Progress) -> Unit,
-    onOpenComments: (Int) -> Unit = {},
+    onOpenAccount: () -> Unit = {},
 ) {
     val context = LocalContext.current.applicationContext
     val chapters = project.chapters
@@ -143,6 +146,30 @@ fun ComicReaderScreen(
     var openedOnce by remember(project.id) { mutableStateOf(false) }
     // The floating bars: hidden in the immersive default, shown by a tap on a page.
     var chromeVisible by remember(project.id) { mutableStateOf(false) }
+    // The comments drawer over the strip: target captured when the edge tab is tapped.
+    var drawerOpen by remember(project.id) { mutableStateOf(false) }
+    var drawerTarget by remember(project.id) { mutableStateOf<CommentTarget?>(null) }
+    val commentsRepo = remember(context) { CommentsRepository(context) }
+
+    fun chapterCommentTarget(ci: Int): CommentTarget {
+        val chapter = chapters.getOrNull(ci)
+        return if (source.id == AccountStore.SOURCE_ASURA) {
+            CommentTarget(
+                sourceId = AccountStore.SOURCE_ASURA,
+                kind = CommentTarget.CHAPTER,
+                seriesPath = project.onlinePath.orEmpty(),
+                chapterPath = chapter?.uri.orEmpty(),
+                label = chapter?.name.orEmpty(),
+            )
+        } else {
+            CommentTarget(
+                sourceId = source.id,
+                kind = CommentTarget.SERIES,
+                seriesPath = project.onlinePath.orEmpty(),
+                label = project.name,
+            )
+        }
+    }
     // How far the background sweep has prefetched, in strip-global page ordinals.
     var sweptTo by remember(project.id) { mutableIntStateOf(0) }
     val listState = rememberLazyListState()
@@ -582,23 +609,6 @@ fun ComicReaderScreen(
                         color = ComicSkin.Ink,
                     )
                 }
-                Spacer(Modifier.width(10.dp))
-                Box(
-                    modifier = Modifier
-                        .clickable(enabled = window.isNotEmpty()) { onOpenComments(progressEntry.first) }
-                        .border(1.dp, ComicSkin.LineSoft)
-                        .padding(horizontal = 12.dp, vertical = 6.dp)
-                        .semantics {
-                            contentDescription = "Open chapter comments"
-                            role = Role.Button
-                        },
-                ) {
-                    Text(
-                        text = "COMMENTS",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = ComicSkin.Ink,
-                    )
-                }
             }
         }
         }
@@ -680,6 +690,30 @@ fun ComicReaderScreen(
                 Spacer(Modifier.height(6.dp))
             }
         }
+
+        // Comments ride the right edge as a vertical tab, there even when the bars are not:
+        // the way into the drawer without giving up the immersive page.
+        if (!drawerOpen && window.isNotEmpty()) {
+            CommentsEdgeTab(
+                dark = true,
+                modifier = Modifier.align(Alignment.CenterEnd),
+            ) {
+                drawerTarget = chapterCommentTarget(progressEntry.first)
+                drawerOpen = true
+            }
+        }
+    }
+
+    val openDrawerTarget = drawerTarget
+    if (openDrawerTarget != null) {
+        CommentsDrawer(
+            visible = drawerOpen,
+            target = openDrawerTarget,
+            dark = true,
+            repository = commentsRepo,
+            onDismiss = { drawerOpen = false },
+            onOpenAccount = onOpenAccount,
+        )
     }
 
     // The zoom view: the comic's other reading mode. Entered by the ZOOM chip or a double-tap,

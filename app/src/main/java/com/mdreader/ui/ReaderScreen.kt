@@ -64,8 +64,11 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.mdreader.data.AccountStore
 import com.mdreader.data.Chapter
 import com.mdreader.data.ChapterSource
+import com.mdreader.data.comments.CommentTarget
+import com.mdreader.data.comments.CommentsRepository
 import com.mdreader.data.Progress
 import com.mdreader.data.Project
 import com.mdreader.data.Vault
@@ -95,6 +98,7 @@ fun ReaderScreen(
     onTextSizeChange: (Int) -> Unit,
     onBack: () -> Unit,
     onProgress: (Progress) -> Unit,
+    onOpenAccount: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val vault = remember { Vault.of(context.applicationContext) }
@@ -112,6 +116,10 @@ fun ReaderScreen(
     var loading by remember(project.id) { mutableStateOf(true) }
     var loadError by remember(project.id) { mutableStateOf<String?>(null) }
     var showChapters by remember { mutableStateOf(false) }
+    // The comments drawer over the text: target captured when the edge tab is tapped.
+    var drawerOpen by remember(project.id) { mutableStateOf(false) }
+    var drawerTarget by remember(project.id) { mutableStateOf<CommentTarget?>(null) }
+    val commentsRepo = remember(context) { CommentsRepository(context.applicationContext) }
     val scope = rememberCoroutineScope()
     var pendingRestore by remember(project.id) { mutableStateOf(startProgress) }
     var attempt by remember(project.id) { mutableIntStateOf(0) }
@@ -295,6 +303,7 @@ fun ReaderScreen(
         loading = true
     }
 
+    Box(modifier = Modifier.fillMaxSize()) {
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -407,6 +416,35 @@ fun ReaderScreen(
         }
     }
 
+    // Comments ride the right edge as a vertical tab; the thread slides in over the text.
+    if (project.onlinePath != null && !drawerOpen && chapters.isNotEmpty()) {
+        CommentsEdgeTab(
+            dark = false,
+            modifier = Modifier.align(Alignment.CenterEnd),
+        ) {
+            drawerTarget = CommentTarget(
+                sourceId = AccountStore.SOURCE_FWN,
+                kind = CommentTarget.CHAPTER,
+                seriesPath = project.onlinePath.orEmpty(),
+                chapterPath = chapters.getOrNull(index)?.uri.orEmpty(),
+                label = chapters.getOrNull(index)?.name.orEmpty(),
+            )
+            drawerOpen = true
+        }
+    }
+
+    val openDrawerTarget = drawerTarget
+    if (openDrawerTarget != null) {
+        CommentsDrawer(
+            visible = drawerOpen,
+            target = openDrawerTarget,
+            dark = false,
+            repository = commentsRepo,
+            onDismiss = { drawerOpen = false },
+            onOpenAccount = onOpenAccount,
+        )
+    }
+
     if (showChapters) {
         ChapterListSheet(
             project = project,
@@ -419,6 +457,7 @@ fun ReaderScreen(
             },
             onDismiss = { showChapters = false },
         )
+    }
     }
 }
 
