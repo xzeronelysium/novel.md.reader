@@ -257,6 +257,7 @@ fun NovelDetailScreen(
                             project = project,
                             inLibrary = state.inLibrary,
                             resumeIndex = state.resumeIndex,
+                            newestFirst = newestFirst,
                             onBack = onBack,
                             onAuthor = onAuthor,
                             onRead = onRead,
@@ -422,6 +423,7 @@ private fun Header(
     project: Project,
     inLibrary: Boolean,
     resumeIndex: Int?,
+    newestFirst: Boolean,
     onBack: () -> Unit,
     onAuthor: () -> Unit,
     onRead: (Int) -> Unit,
@@ -545,7 +547,15 @@ private fun Header(
                 .padding(horizontal = ScreenPad)
                 .fillMaxWidth()
                 .background(scheme.onSurface)
-                .clickable { if (resumeIndex != null) onContinue() else onRead(0) }
+                .clickable {
+                    // Read first means the first chapter as listed: chapter 1 in oldest-first
+                    // order, the latest chapter at the top of newest-first.
+                    if (resumeIndex != null) {
+                        onContinue()
+                    } else if (project.chapters.isNotEmpty()) {
+                        onRead(if (newestFirst) project.chapters.lastIndex else 0)
+                    }
+                }
                 .padding(vertical = 15.dp),
             contentAlignment = Alignment.Center,
         ) {

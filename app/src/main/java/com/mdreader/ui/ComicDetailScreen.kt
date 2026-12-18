@@ -273,7 +273,11 @@ fun ComicDetailScreen(
                                     .fillMaxWidth()
                                     .background(scheme.onSurface)
                                     .clickable {
-                                        if (state.resumeIndex != null) onContinue() else onRead(0)
+                                        // Read first means the first chapter as listed: the earliest
+                                        // release in oldest-first order, the latest at the top of
+                                        // newest-first — never a fixed reading-order index.
+                                        if (state.resumeIndex != null) onContinue()
+                                        else shownChapters.firstOrNull()?.index?.let(onRead)
                                     }
                                     .padding(vertical = 15.dp),
                                 contentAlignment = Alignment.Center,
