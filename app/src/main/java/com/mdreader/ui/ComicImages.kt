@@ -42,14 +42,16 @@ fun rememberComicCover(source: ComicSource?, url: String?, maxWidth: Int = 720):
 
 /**
  * One page of a webtoon: full width, its own height, a quiet placeholder while it downloads.
- * Compose measures the image once decoded, so the strip grows as pages arrive. A double-tap
- * hands the page to the zoom overlay, where panels read at full size.
+ * Compose measures the image once decoded, so the strip grows as pages arrive. A tap toggles
+ * the reader's chrome; a double-tap hands the page to the zoom overlay, where panels read at
+ * full size.
  */
 @Composable
 fun ComicPage(
     source: ComicSource,
     url: String,
     modifier: Modifier = Modifier,
+    onTap: () -> Unit = {},
     onDoubleTap: () -> Unit = {},
 ) {
     val context = LocalContext.current.applicationContext
@@ -62,7 +64,10 @@ fun ComicPage(
             .fillMaxWidth()
             .then(if (image == null) Modifier.height(280.dp) else Modifier)
             .pointerInput(url) {
-                detectTapGestures(onDoubleTap = { onDoubleTap() })
+                detectTapGestures(
+                    onTap = { onTap() },
+                    onDoubleTap = { onDoubleTap() },
+                )
             }
             .background(ComicSkin.Panel),
         contentAlignment = Alignment.Center,

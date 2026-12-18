@@ -95,6 +95,36 @@ fun ComicSystemBars() {
     }
 }
 
+/**
+ * The comic reader's bars: hidden entirely so the artwork runs edge to edge, returning only as
+ * a transient swipe from the screen's edge (the immersive mode every reader uses). Leaving the
+ * reader shows the system bars again, with their theme-correct appearance restored.
+ */
+@Composable
+fun ImmersiveComicSystemBars() {
+    val view = LocalView.current
+    val context = LocalContext.current
+    val dark = isSystemInDarkTheme()
+    DisposableEffect(view, context, dark) {
+        val window = context.findActivity()?.window
+        if (window != null) {
+            val controller = WindowCompat.getInsetsController(window, view)
+            controller.systemBarsBehavior =
+                androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            controller.isAppearanceLightStatusBars = false
+            controller.isAppearanceLightNavigationBars = false
+            controller.hide(androidx.core.view.WindowInsetsCompat.Type.systemBars())
+            onDispose {
+                controller.show(androidx.core.view.WindowInsetsCompat.Type.systemBars())
+                controller.isAppearanceLightStatusBars = !dark
+                controller.isAppearanceLightNavigationBars = !dark
+            }
+        } else {
+            onDispose { }
+        }
+    }
+}
+
 /** The activity behind this context, whatever wrappers Compose wrapped it in. */
 internal tailrec fun Context.findActivity(): Activity? = when (this) {
     is Activity -> this

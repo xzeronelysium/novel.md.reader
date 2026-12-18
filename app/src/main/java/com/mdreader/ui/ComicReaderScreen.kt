@@ -2,6 +2,10 @@ package com.mdreader.ui
 
 import android.content.pm.ActivityInfo
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -91,8 +95,12 @@ import kotlinx.coroutines.withContext
 
 /**
  * The comic reader in the Kuro skin: one continuous vertical strip of page images on pure
- * black, edge to edge, with floating translucent bars for back, index and chapter steps.
- * No paged mode, no tap zones; position is the chapter plus the page at the top of the screen.
+ * black, edge to edge and fully immersive — the system bars hide, and the reader's own bars
+ * (back, zoom, rotate, index, chapter steps) appear only on a tap, then dissolve again.
+ * Scrolling never stops at a chapter end: the next chapter appends ahead of you and the
+ * previous one prepends behind you, so the whole comic is one unbroken strip. Position is
+ * the chapter plus the page at the top of the screen, wherever that falls in the strip.
+ * The zoom view remains a per-chapter pager for reading panels up close.
  */
 @OptIn(FlowPreview::class, ExperimentalMaterial3Api::class)
 @Composable
@@ -108,37 +116,67 @@ fun ComicReaderScreen(
     val context = LocalContext.current.applicationContext
     val chapters = project.chapters
     val start = remember(project.id) { initialProgress?.remapTo(chapters) }
-    var index by rememberSaveable(project.id) {
-        mutableIntStateOf((start?.chapterIndex ?: 0).coerceIn(0, chapters.lastIndex.coerceAtLeast(0)))
-    }
-    var pages by remember(project.id) { mutableStateOf<List<String>>(emptyList()) }
+    val startChapter = (start?.chapterIndex ?: 0).coerceIn(0, chapters.lastIndex.coerceAtLeast(0))
+    // The strip's loaded window: consecutive chapters whose pages are in the column, in order.
+    // It grows forward as the reader nears its end and backward as they scroll to its start.
+    var window by remember(project.id) { mutableStateOf<List<LoadedChapter>>(emptyList()) }
     var loading by remember(project.id) { mutableStateOf(true) }
+    var loadingNext by remember(project.id) { mutableStateOf(false) }
+    var loadingPrev by remember(project.id) { mutableStateOf(false) }
+    var appendFailed by remember(project.id) { mutableStateOf(false) }
+    var prependFailed by remember(project.id) { mutableStateOf(false) }
     var error by remember(project.id) { mutableStateOf<String?>(null) }
-    var attempt by remember(project.id) { mutableIntStateOf(0) }
+    // The chapter a fresh load (open, retry, index jump) starts from, and its page.
+    var openTarget by remember(project.id) {
+        mutableStateOf(startChapter to (start?.scrollIndex ?: 0))
+    }
+    var loadRequest by remember(project.id) { mutableIntStateOf(0) }
+    // Where that fresh load should scroll to once its chapter arrives (null = zoom took it).
+    var pendingRestore by remember(project.id) { mutableStateOf<Pair<Int, Int>?>(null) }
     var showChapters by remember { mutableStateOf(false) }
+    var zoomChapter by remember { mutableStateOf<Int?>(null) }
     var zoomPage by remember { mutableStateOf<Int?>(null) }
-    // The page the zoom view should open on when a new chapter's pages arrive.
-    var zoomPendingPage by remember { mutableStateOf<Int?>(null) }
     // The view this comic was last read in: the strip, or the zoom pager.
     var zoomMode by rememberSaveable(project.id) { mutableStateOf(initialZoom) }
-    var restoredPage by remember(project.id) { mutableStateOf<Int?>(null) }
-    var pendingPage by remember(project.id) { mutableStateOf(start?.scrollIndex) }
-    // How far the background sweep has pushed whole-chapter prefetching for this chapter.
-    var sweptTo by remember(project.id, index) { mutableIntStateOf(0) }
+    // A remembered zoom view opens straight into zoom once, not every time the strip reloads.
+    var openedOnce by remember(project.id) { mutableStateOf(false) }
+    // The floating bars: hidden in the immersive default, shown by a tap on a page.
+    var chromeVisible by remember(project.id) { mutableStateOf(false) }
+    // How far the background sweep has prefetched, in strip-global page ordinals.
+    var sweptTo by remember(project.id) { mutableIntStateOf(0) }
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
 
-    LaunchedEffect(project.id, index, attempt) {
-        loading = true
-        error = null
-        pages = emptyList()
-        val chapter = chapters.getOrNull(index)
+    /** Starts the strip again at [chapter]'s [page]: a fresh window, nothing before or after. */
+    fun openChapter(chapter: Int, page: Int) {
+        openTarget = chapter.coerceIn(0, chapters.lastIndex.coerceAtLeast(0)) to page.coerceAtLeast(0)
+        loadRequest++
+    }
+
+    LaunchedEffect(project.id, loadRequest) {
+        val (ci, pi) = openTarget
+        val chapter = chapters.getOrNull(ci)
         if (chapter == null) {
             loading = false
             return@LaunchedEffect
         }
+        loading = true
+        error = null
         try {
-            pages = withContext(Dispatchers.IO) { ComicCache.pages(context, source, chapter.uri) }
+            val urls = withContext(Dispatchers.IO) { ComicCache.pages(context, source, chapter.uri) }
+            window = listOf(LoadedChapter(ci, urls))
+            sweptTo = 0
+            appendFailed = false
+            prependFailed = false
+            val page = pi.coerceIn(0, urls.lastIndex.coerceAtLeast(0))
+            if (zoomMode && !openedOnce) {
+                // A comic last read in the zoom view reopens in it, at the saved page.
+                openedOnce = true
+                zoomChapter = ci
+                zoomPage = page
+            } else {
+                pendingRestore = ci to page
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -149,63 +187,60 @@ fun ComicReaderScreen(
     }
 
     // Put the saved page back once its chapter has arrived; otherwise start at the first page.
-    LaunchedEffect(pages, index) {
-        if (pages.isEmpty()) return@LaunchedEffect
-        val restore = pendingPage
-        pendingPage = null
-        val target = (restore ?: 0).coerceIn(0, pages.lastIndex)
-        restoredPage = target
-        listState.scrollToItem(target + 1)
+    LaunchedEffect(window) {
+        val target = pendingRestore ?: return@LaunchedEffect
+        pendingRestore = null
+        stripPositionOf(window, target.first, target.second)
+            .takeIf { it >= 0 }
+            ?.let { listState.scrollToItem(it) }
     }
 
-    // A comic last read in the zoom view reopens in it, at the page reading stopped on; a
-    // chapter stepped inside the zoom view lands on its first page the same way.
-    LaunchedEffect(pages) {
-        if (pages.isNotEmpty() && zoomMode && zoomPage == null) {
-            val target = (zoomPendingPage ?: restoredPage ?: 0).coerceIn(0, pages.lastIndex)
-            zoomPendingPage = null
-            zoomPage = target
-        }
+    // A page is "read" when it reaches the top; a chapter header at the top reads as that
+    // chapter's first page. The entry maps through the whole loaded window.
+    val progressEntry by remember(listState) {
+        derivedStateOf { progressAt(window, listState.firstVisibleItemIndex) }
     }
+    val currentChapter = progressEntry.first
 
-    // A page is "read" when it reaches the top; the header item shifts pages by one.
-    val firstPage by remember(listState) {
-        derivedStateOf {
-            (listState.firstVisibleItemIndex - 1).coerceIn(0, (pages.size - 1).coerceAtLeast(0))
-        }
-    }
-
-    LaunchedEffect(project.id, index) {
-        snapshotFlow { firstPage to listState.firstVisibleItemScrollOffset }
+    LaunchedEffect(project.id) {
+        snapshotFlow { progressEntry }
             .debounce(500)
-            .collect {
-                if (!loading && error == null) {
+            .collect { (ci, pi) ->
+                if (!loading && error == null && window.isNotEmpty()) {
                     onProgress(
                         Progress(
-                            chapterIndex = index,
-                            scrollIndex = it.first,
-                            chapterKey = chapters.getOrNull(index)?.uri,
+                            chapterIndex = ci,
+                            scrollIndex = pi,
+                            chapterKey = chapters.getOrNull(ci)?.uri,
                         ),
                     )
                 }
             }
     }
 
-    // Warm a window ahead of the screen, in parallel, and near the end the next chapter's page
-    // list and its first pages too, so NEXT lands already loaded. Behind the window, a slower
-    // background sweep keeps whole-chapter reading free of placeholders; it runs in the
+    // The bars dissolve on their own: a few idle seconds (scrolling and zoom-swipes reset the
+    // clock), or the index sheet covering them. A tap brings them straight back.
+    LaunchedEffect(chromeVisible, progressEntry, zoomPage, showChapters) {
+        if (chromeVisible && !showChapters) {
+            delay(3_000)
+            chromeVisible = false
+        }
+    }
+
+    // Warm a window ahead of the screen, in parallel, across chapter boundaries alike. Behind
+    // the window, a slower background sweep keeps reading free of placeholders; it runs in the
     // reader's own scope, so scrolling past it never cancels a download mid-flight.
-    LaunchedEffect(pages, index, firstPage) {
-        if (pages.isEmpty()) return@LaunchedEffect
-        val page = firstPage
+    LaunchedEffect(window, progressEntry) {
+        if (window.isEmpty()) return@LaunchedEffect
+        val flat = window.flatMap { it.urls }
+        val ordinal = ordinalOf(window, progressEntry)
+        if (ordinal < 0 || flat.isEmpty()) return@LaunchedEffect
         coroutineScope {
-            (page + 1..minOf(page + 8, pages.lastIndex)).forEach { i ->
-                pages.getOrNull(i)?.let { url ->
-                    launch { ComicCache.bitmap(context, source, url, 1440) }
-                }
+            (ordinal + 1..minOf(ordinal + 8, flat.lastIndex)).forEach { i ->
+                launch { ComicCache.bitmap(context, source, flat[i], 1440) }
             }
         }
-        val sweepEnd = minOf(page + 24, pages.lastIndex)
+        val sweepEnd = minOf(ordinal + 24, flat.lastIndex)
         if (sweepEnd > sweptTo) {
             val from = sweptTo
             sweptTo = sweepEnd
@@ -213,7 +248,7 @@ fun ComicReaderScreen(
                 (from..sweepEnd).chunked(4).forEach { chunk ->
                     coroutineScope {
                         chunk.forEach { i ->
-                            pages.getOrNull(i)?.let { url ->
+                            flat.getOrNull(i)?.let { url ->
                                 launch { ComicCache.bitmap(context, source, url, 1440) }
                             }
                         }
@@ -221,36 +256,96 @@ fun ComicReaderScreen(
                 }
             }
         }
-        if (page >= pages.lastIndex - 2) {
-            chapters.getOrNull(index + 1)?.let { next ->
-                val nextPages = runCatching { ComicCache.pages(context, source, next.uri) }
-                    .getOrNull()
-                    .orEmpty()
-                coroutineScope {
-                    nextPages.take(5).forEach { url ->
-                        launch { ComicCache.bitmap(context, source, url, 1440) }
-                    }
-                }
+    }
+
+    /** Appends the next chapter to the strip, so scrolling flows straight into it. */
+    suspend fun loadNextChapter() {
+        val last = window.lastOrNull() ?: return
+        val nextChapter = chapters.getOrNull(last.chapterIndex + 1) ?: return
+        loadingNext = true
+        try {
+            val urls = withContext(Dispatchers.IO) {
+                ComicCache.pages(context, source, nextChapter.uri)
             }
+            window = window + LoadedChapter(last.chapterIndex + 1, urls)
+            appendFailed = false
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            appendFailed = true
+        } finally {
+            loadingNext = false
         }
     }
 
-    fun currentProgress(): Progress = Progress(
-        chapterIndex = index,
-        scrollIndex = firstPage,
-        chapterKey = chapters.getOrNull(index)?.uri,
-    )
+    /** Prepends the previous chapter above the strip, keeping the same page on screen. */
+    suspend fun loadPreviousChapter() {
+        val first = window.firstOrNull() ?: return
+        val prevChapter = chapters.getOrNull(first.chapterIndex - 1) ?: return
+        loadingPrev = true
+        try {
+            val urls = withContext(Dispatchers.IO) {
+                ComicCache.pages(context, source, prevChapter.uri)
+            }
+            val anchorIndex = listState.firstVisibleItemIndex
+            val anchorOffset = listState.firstVisibleItemScrollOffset
+            window = listOf(LoadedChapter(first.chapterIndex - 1, urls)) + window
+            prependFailed = false
+            // The same page, now [inserted] entries further down: land back on it exactly.
+            listState.scrollToItem(anchorIndex + 1 + urls.size, anchorOffset)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            prependFailed = true
+        } finally {
+            loadingPrev = false
+        }
+    }
+
+    // Reach the strip's loaded edge and the neighboring chapter joins it: near the last pages
+    // of the last loaded chapter, the next appends; at the first loaded chapter's first page,
+    // the previous prepends. A failed append waits for its retry tap instead of looping.
+    LaunchedEffect(progressEntry, window, appendFailed, prependFailed) {
+        val last = window.lastOrNull()
+        if (last != null && last.chapterIndex < chapters.lastIndex &&
+            !loadingNext && !appendFailed && last.urls.isNotEmpty() &&
+            progressEntry.first == last.chapterIndex &&
+            progressEntry.second >= last.urls.lastIndex - 1
+        ) {
+            loadNextChapter()
+        }
+        val first = window.firstOrNull()
+        if (first != null && first.chapterIndex > 0 &&
+            !loadingPrev && !prependFailed &&
+            progressEntry.first == first.chapterIndex && progressEntry.second == 0
+        ) {
+            loadPreviousChapter()
+        }
+    }
+
+    fun currentProgress(): Progress {
+        val (ci, pi) = if (window.isEmpty()) openTarget else progressEntry
+        return Progress(
+            chapterIndex = ci,
+            scrollIndex = pi,
+            chapterKey = chapters.getOrNull(ci)?.uri,
+        )
+    }
 
     fun leave() {
         onProgress(currentProgress())
         onBack()
     }
 
-    fun goTo(target: Int) {
+    /** Jumps to a chapter's head: scrolls when the strip already holds it, else starts there. */
+    fun jumpToChapter(target: Int) {
         val clamped = target.coerceIn(0, chapters.lastIndex.coerceAtLeast(0))
-        if (clamped == index) return
-        pendingPage = 0
-        index = clamped
+        val position = stripPositionOf(window, clamped, -1)
+        if (position >= 0) {
+            scope.launch { listState.scrollToItem(position) }
+        } else {
+            openChapter(clamped, 0)
+        }
     }
 
     // The reader can force landscape for wide panels; leaving hands the choice back to the system.
@@ -268,15 +363,15 @@ fun ComicReaderScreen(
         }
     }
 
-    ComicSystemBars()
-    BackHandler(enabled = zoomPage == null) { leave() }
+    ImmersiveComicSystemBars()
+    BackHandler(enabled = zoomChapter == null) { leave() }
 
     // The strip and the floating bars share one stage; the bars dissolve into the pages.
+    // No status-bar padding: the artwork owns the whole screen until a transient swipe.
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(ComicSkin.PageStage)
-            .statusBarsPadding(),
+            .background(ComicSkin.PageStage),
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
             when {
@@ -284,10 +379,10 @@ fun ComicReaderScreen(
                     title = "Couldn't load this chapter",
                     body = error.orEmpty(),
                     action = "Try again",
-                    onAction = { attempt++ },
+                    onAction = { loadRequest++ },
                 )
 
-                loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                loading && window.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     CircularProgressIndicator(
                         modifier = Modifier.size(18.dp),
                         color = ComicSkin.Accent,
@@ -295,119 +390,103 @@ fun ComicReaderScreen(
                     )
                 }
 
-                pages.isEmpty() -> ComicMessage(
+                window.isEmpty() -> ComicMessage(
                     title = "No pages",
                     body = "This chapter came back empty.",
                     action = "Try again",
-                    onAction = { attempt++ },
+                    onAction = { loadRequest++ },
                 )
 
                 else -> LazyColumn(
                     state = listState,
                     modifier = Modifier.fillMaxSize(),
                 ) {
-                    item(key = "opening") {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = ScreenPad)
-                                .padding(top = 72.dp, bottom = 22.dp),
-                        ) {
-                            Micro(
-                                text = "Chapter ${(index + 1).toString().padStart(2, '0')}",
-                                color = ComicSkin.Accent,
-                            )
-                            Spacer(Modifier.height(10.dp))
-                            Text(
-                                text = chapters.getOrNull(index)?.title.orEmpty(),
-                                style = MaterialTheme.typography.titleLarge,
-                                color = ComicSkin.Ink,
-                            )
-                            Spacer(Modifier.height(6.dp))
-                            Micro(text = "${pages.size} pages · vertical strip", color = ComicSkin.Sub)
+                    if (prependFailed) {
+                        item(key = "prev-retry") {
+                            StripRetryRow(text = "Couldn't load the previous chapter") {
+                                prependFailed = false
+                            }
                         }
                     }
-                    itemsIndexed(pages) { pageIndex, url ->
-                        ComicPage(
-                            source = source,
-                            url = url,
-                            onDoubleTap = {
-                                zoomMode = true
-                                onModeChange(true)
-                                zoomPage = pageIndex
-                            },
-                        )
-                    }
-                    item(key = "end") {
-                        // The chapter's sign-off: a vermilion tick, the issue number, and the
-                        // step buttons as real controls — ghost for back, filled paper for next.
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = ScreenPad)
-                                .padding(top = 30.dp, bottom = 118.dp)
-                                .padding(horizontal = 8.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                        ) {
-                            Box(Modifier.width(28.dp).height(2.dp).background(ComicSkin.Accent))
-                            Spacer(Modifier.height(16.dp))
-                            Micro(text = "Chapter ${(index + 1).toString().padStart(3, '0')}", color = ComicSkin.Sub)
-                            Spacer(Modifier.height(8.dp))
-                            Text(
-                                text = "End of chapter",
-                                style = MaterialTheme.typography.titleLarge,
-                                color = ComicSkin.Ink,
-                            )
-                            Spacer(Modifier.height(22.dp))
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            ) {
-                                if (index > 0) {
-                                    Box(
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .border(1.dp, ComicSkin.LineSoft)
-                                            .clickable { goTo(index - 1) }
-                                            .padding(vertical = 15.dp),
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        Text(
-                                            text = "PREVIOUS",
-                                            style = MaterialTheme.typography.labelLarge,
-                                            color = ComicSkin.Sub,
-                                        )
-                                    }
-                                }
-                                if (index < chapters.lastIndex) {
-                                    Box(
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .background(ComicSkin.Ink)
-                                            .clickable { goTo(index + 1) }
-                                            .padding(vertical = 15.dp),
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        Text(
-                                            text = "NEXT CHAPTER",
-                                            style = MaterialTheme.typography.labelLarge,
-                                            color = ComicSkin.Stage,
-                                            fontWeight = FontWeight.SemiBold,
-                                        )
-                                    }
-                                }
+                    window.forEach { loaded ->
+                        val ci = loaded.chapterIndex
+                        item(key = "h$ci") {
+                            if (ci == openTarget.first) {
+                                ChapterOpening(
+                                    chapter = ci,
+                                    title = chapters.getOrNull(ci)?.title.orEmpty(),
+                                    pageCount = loaded.urls.size,
+                                )
+                            } else {
+                                ChapterSeparator(
+                                    chapter = ci,
+                                    title = chapters.getOrNull(ci)?.title.orEmpty(),
+                                )
                             }
+                        }
+                        itemsIndexed(loaded.urls, key = { pi, _ -> "p$ci:$pi" }) { pi, url ->
+                            ComicPage(
+                                source = source,
+                                url = url,
+                                onTap = { chromeVisible = !chromeVisible },
+                                onDoubleTap = {
+                                    zoomMode = true
+                                    onModeChange(true)
+                                    zoomChapter = ci
+                                    zoomPage = pi
+                                },
+                            )
+                        }
+                    }
+                    if (loadingNext) {
+                        item(key = "next-loading") {
+                            Box(
+                                modifier = Modifier.fillMaxWidth().padding(vertical = 24.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(18.dp),
+                                    color = ComicSkin.Accent,
+                                    strokeWidth = 1.5.dp,
+                                )
+                            }
+                        }
+                    }
+                    if (appendFailed) {
+                        item(key = "next-retry") {
+                            StripRetryRow(text = "Couldn't load the next chapter") {
+                                appendFailed = false
+                            }
+                        }
+                    }
+                    val lastLoaded = window.lastOrNull()
+                    if (lastLoaded != null && chapters.isNotEmpty() &&
+                        lastLoaded.chapterIndex == chapters.lastIndex
+                    ) {
+                        item(key = "end") {
+                            ChapterEndBlock(
+                                chapter = lastLoaded.chapterIndex,
+                                showPrevious = lastLoaded.chapterIndex > 0,
+                                onPrevious = { jumpToChapter(lastLoaded.chapterIndex - 1) },
+                            )
                         }
                     }
                 }
             }
         }
 
-        // The floating top bar: back, the comic's name, the chapter index.
+        // The floating top bar: back, the comic's name, the chapter index. It lives only
+        // while the chrome is shown; a tap on a page brings it back.
+        AnimatedVisibility(
+            visible = chromeVisible,
+            enter = fadeIn(tween(180)),
+            exit = fadeOut(tween(180)),
+            modifier = Modifier.align(Alignment.TopStart),
+        ) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .align(Alignment.TopStart)
+                .statusBarsPadding()
                 .background(
                     Brush.verticalGradient(
                         0f to Color.Black.copy(alpha = 0.92f),
@@ -445,10 +524,11 @@ fun ComicReaderScreen(
                 )
                 Box(
                     modifier = Modifier
-                        .clickable(enabled = pages.isNotEmpty()) {
+                        .clickable(enabled = window.isNotEmpty()) {
                             zoomMode = true
                             onModeChange(true)
-                            zoomPage = firstPage
+                            zoomChapter = progressEntry.first
+                            zoomPage = progressEntry.second
                         }
                         .border(1.dp, ComicSkin.LineSoft)
                         .padding(horizontal = 12.dp, vertical = 6.dp)
@@ -499,13 +579,19 @@ fun ComicReaderScreen(
                 }
             }
         }
+        }
 
         // The floating footer: chapter steps and the page counter, over the artwork.
-        if (chapters.isNotEmpty()) {
+        // Shown and hidden with the top bar, by the same tap.
+        AnimatedVisibility(
+            visible = chromeVisible && chapters.isNotEmpty(),
+            enter = fadeIn(tween(180)),
+            exit = fadeOut(tween(180)),
+            modifier = Modifier.align(Alignment.BottomCenter),
+        ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .align(Alignment.BottomCenter)
                     .background(
                         Brush.verticalGradient(
                             0f to Color.Transparent,
@@ -523,11 +609,11 @@ fun ComicReaderScreen(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
-                        if (index > 0) {
+                        if (currentChapter > 0) {
                             Row(
                                 modifier = Modifier
                                     .height(48.dp)
-                                    .clickable { goTo(index - 1) }
+                                    .clickable { jumpToChapter(currentChapter - 1) }
                                     .padding(horizontal = 12.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
@@ -538,23 +624,27 @@ fun ComicReaderScreen(
                         }
                     }
                     Text(
-                        text = if (pages.isEmpty()) {
-                            "${index + 1} / ${chapters.size}"
-                        } else {
-                            "${index + 1} / ${chapters.size} · page ${firstPage + 1}/${pages.size}"
+                        text = run {
+                            val inChapter = window.firstOrNull { it.chapterIndex == currentChapter }
+                                ?.urls?.size ?: 0
+                            if (inChapter == 0) {
+                                "${currentChapter + 1} / ${chapters.size}"
+                            } else {
+                                "${currentChapter + 1} / ${chapters.size} · page ${progressEntry.second + 1}/$inChapter"
+                            }
                         },
                         style = MaterialTheme.typography.labelSmall,
                         color = ComicSkin.Sub,
                         modifier = Modifier.semantics {
-                            contentDescription = "Chapter ${index + 1} of ${chapters.size}"
+                            contentDescription = "Chapter ${currentChapter + 1} of ${chapters.size}"
                         },
                     )
                     Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
-                        if (index < chapters.lastIndex) {
+                        if (currentChapter < chapters.lastIndex) {
                             Row(
                                 modifier = Modifier
                                     .height(48.dp)
-                                    .clickable { goTo(index + 1) }
+                                    .clickable { jumpToChapter(currentChapter + 1) }
                                     .padding(horizontal = 12.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
@@ -574,44 +664,58 @@ fun ComicReaderScreen(
     // it is remembered as the view this comic reads in; the STRIP chip switches back for good,
     // while ✕ and back return to the strip once — or leave the reader outright when the zoom
     // view is the comic's remembered mode. Pages swiped here are saved as reading position.
-    val zooming = zoomPage
-    if (zooming != null && pages.isNotEmpty()) {
-        ComicZoomOverlay(
-            source = source,
-            pages = pages,
-            initialPage = zooming,
-            chapters = chapters,
-            index = index,
-            modeZoom = zoomMode,
-            onStrip = { page ->
-                zoomMode = false
-                onModeChange(false)
-                zoomPage = null
-                scope.launch { listState.scrollToItem(page + 1) }
-            },
-            onClose = { page ->
-                zoomPage = null
-                scope.launch {
-                    listState.scrollToItem(page + 1)
-                    if (zoomMode) leave()
-                }
-            },
-            onChapter = { target ->
-                zoomPage = null
-                zoomPendingPage = 0
-                goTo(target)
-            },
-            onZoomProgress = { page ->
-                zoomPage = page
-                onProgress(
-                    Progress(
-                        chapterIndex = index,
-                        scrollIndex = page,
-                        chapterKey = chapters.getOrNull(index)?.uri,
-                    ),
-                )
-            },
-        )
+    val zoomingChapter = zoomChapter
+    val zoomingPage = zoomPage
+    if (zoomingChapter != null && zoomingPage != null) {
+        val zoomUrls = window.firstOrNull { it.chapterIndex == zoomingChapter }?.urls.orEmpty()
+        if (zoomUrls.isNotEmpty()) {
+            ComicZoomOverlay(
+                source = source,
+                pages = zoomUrls,
+                initialPage = zoomingPage,
+                chapters = chapters,
+                index = zoomingChapter,
+                modeZoom = zoomMode,
+                chromeVisible = chromeVisible,
+                onToggleChrome = { chromeVisible = !chromeVisible },
+                onStrip = { page ->
+                    zoomMode = false
+                    onModeChange(false)
+                    zoomChapter = null
+                    zoomPage = null
+                    scope.launch {
+                        stripPositionOf(window, zoomingChapter, page)
+                            .takeIf { it >= 0 }
+                            ?.let { listState.scrollToItem(it) }
+                    }
+                },
+                onClose = { page ->
+                    zoomChapter = null
+                    zoomPage = null
+                    scope.launch {
+                        stripPositionOf(window, zoomingChapter, page)
+                            .takeIf { it >= 0 }
+                            ?.let { listState.scrollToItem(it) }
+                        if (zoomMode) leave()
+                    }
+                },
+                onChapter = { target ->
+                    zoomChapter = null
+                    zoomPage = null
+                    openChapter(target, 0)
+                },
+                onZoomProgress = { page ->
+                    zoomPage = page
+                    onProgress(
+                        Progress(
+                            chapterIndex = zoomingChapter,
+                            scrollIndex = page,
+                            chapterKey = chapters.getOrNull(zoomingChapter)?.uri,
+                        ),
+                    )
+                },
+            )
+        }
     }
 
     if (showChapters) {
@@ -642,14 +746,14 @@ fun ComicReaderScreen(
                 LazyColumn(modifier = Modifier.fillMaxWidth().height(480.dp)) {
                     items(chapters.size) { i ->
                         val chapter = chapters[i]
-                        val on = i == index
+                        val on = i == currentChapter
                         Column(modifier = Modifier.padding(horizontal = ScreenPad)) {
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clickable {
                                         showChapters = false
-                                        goTo(i)
+                                        jumpToChapter(i)
                                     }
                                     .padding(vertical = 13.dp),
                             ) {
@@ -673,6 +777,112 @@ fun ComicReaderScreen(
                 }
             }
         }
+    }
+}
+
+/** The opened chapter's head at the strip's top: number, title and page count. */
+@Composable
+private fun ChapterOpening(chapter: Int, title: String, pageCount: Int) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = ScreenPad)
+            .padding(top = 64.dp, bottom = 22.dp),
+    ) {
+        Micro(
+            text = "Chapter ${(chapter + 1).toString().padStart(2, '0')}",
+            color = ComicSkin.Accent,
+        )
+        Spacer(Modifier.height(10.dp))
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleLarge,
+            color = ComicSkin.Ink,
+        )
+        Spacer(Modifier.height(6.dp))
+        Micro(text = "$pageCount pages · vertical strip", color = ComicSkin.Sub)
+    }
+}
+
+/** A chapter the strip flows into mid-scroll: a tick and one quiet line; nothing stops. */
+@Composable
+private fun ChapterSeparator(chapter: Int, title: String) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = ScreenPad)
+            .padding(top = 26.dp, bottom = 18.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Box(Modifier.width(28.dp).height(2.dp).background(ComicSkin.Accent))
+        Spacer(Modifier.height(12.dp))
+        Micro(
+            text = "Chapter ${(chapter + 1).toString().padStart(2, '0')} · $title",
+            color = ComicSkin.Sub,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+/** The comic's sign-off, reached only at the very last chapter's end. */
+@Composable
+private fun ChapterEndBlock(chapter: Int, showPrevious: Boolean, onPrevious: () -> Unit) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = ScreenPad)
+            .padding(top = 30.dp, bottom = 118.dp)
+            .padding(horizontal = 8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Box(Modifier.width(28.dp).height(2.dp).background(ComicSkin.Accent))
+        Spacer(Modifier.height(16.dp))
+        Micro(text = "Chapter ${(chapter + 1).toString().padStart(3, '0')}", color = ComicSkin.Sub)
+        Spacer(Modifier.height(8.dp))
+        Text(
+            text = "End of chapter",
+            style = MaterialTheme.typography.titleLarge,
+            color = ComicSkin.Ink,
+        )
+        if (showPrevious) {
+            Spacer(Modifier.height(22.dp))
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(1.dp, ComicSkin.LineSoft)
+                    .clickable(onClick = onPrevious)
+                    .padding(vertical = 15.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = "PREVIOUS CHAPTER",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = ComicSkin.Sub,
+                )
+            }
+        }
+    }
+}
+
+/** A failed join at the strip's edge, with its way back. */
+@Composable
+private fun StripRetryRow(text: String, onRetry: () -> Unit) {
+    Box(
+        modifier = Modifier.fillMaxWidth().padding(vertical = 20.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Micro(
+            text = "$text · Retry",
+            accent = true,
+            modifier = Modifier
+                .clickable(onClick = onRetry)
+                .padding(8.dp)
+                .semantics {
+                    contentDescription = "$text. Retry."
+                    role = Role.Button
+                },
+        )
     }
 }
 
@@ -723,6 +933,8 @@ private fun ComicZoomOverlay(
     chapters: List<Chapter>,
     index: Int,
     modeZoom: Boolean,
+    chromeVisible: Boolean,
+    onToggleChrome: () -> Unit,
     onStrip: (Int) -> Unit,
     onClose: (Int) -> Unit,
     onChapter: (Int) -> Unit,
@@ -744,21 +956,32 @@ private fun ComicZoomOverlay(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(ComicSkin.PageStage)
-                .statusBarsPadding(),
+                .background(ComicSkin.PageStage),
         ) {
             HorizontalPager(
                 state = pagerState,
                 modifier = Modifier.fillMaxSize(),
             ) { page ->
-                ZoomableComicPage(source = source, url = pages[page])
+                ZoomableComicPage(
+                    source = source,
+                    url = pages[page],
+                    chromeVisible = chromeVisible,
+                    onTap = onToggleChrome,
+                )
             }
 
             // The one bar: close on the left, the strip switch, the page counter on the right.
+            // Present only while the chrome is shown; a tap on the page brings it back.
+            AnimatedVisibility(
+                visible = chromeVisible,
+                enter = fadeIn(tween(180)),
+                exit = fadeOut(tween(180)),
+                modifier = Modifier.align(Alignment.TopStart),
+            ) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .align(Alignment.TopStart)
+                    .statusBarsPadding()
                     .background(
                         Brush.verticalGradient(
                             0f to Color.Black.copy(alpha = 0.92f),
@@ -810,13 +1033,18 @@ private fun ComicZoomOverlay(
                     Micro(text = "Page ${pagerState.currentPage + 1} / ${pages.size}", color = ComicSkin.Sub)
                 }
             }
+            }
 
             // Chapter steps, the same floating bar the strip has.
-            if (chapters.isNotEmpty()) {
+            AnimatedVisibility(
+                visible = chromeVisible && chapters.isNotEmpty(),
+                enter = fadeIn(tween(180)),
+                exit = fadeOut(tween(180)),
+                modifier = Modifier.align(Alignment.BottomCenter),
+            ) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .align(Alignment.BottomCenter)
                         .background(
                             Brush.verticalGradient(
                                 0f to Color.Transparent,
@@ -877,7 +1105,12 @@ private fun ComicZoomOverlay(
  * 1x still turns the pager; two fingers pinch anywhere, and the pan is clamped to the page.
  */
 @Composable
-private fun ZoomableComicPage(source: ComicSource, url: String) {
+private fun ZoomableComicPage(
+    source: ComicSource,
+    url: String,
+    chromeVisible: Boolean,
+    onTap: () -> Unit,
+) {
     val context = LocalContext.current.applicationContext
     val scope = rememberCoroutineScope()
     var image by remember(url) { mutableStateOf<ImageBitmap?>(null) }
@@ -908,9 +1141,8 @@ private fun ZoomableComicPage(source: ComicSource, url: String) {
     Box(
         modifier = Modifier
             .fillMaxSize()
-            // The page sits above the taskbar, never behind it — pan bounds follow the box,
-            // so a zoomed panel stops exactly where the system area begins.
-            .navigationBarsPadding()
+            // The page owns the whole screen (the system bars are hidden); pan bounds follow
+            // the box, so a zoomed panel stops exactly where the artwork area ends.
             .onSizeChanged { bounds = it }
             .pointerInput(url) {
                 awaitEachGesture {
@@ -939,6 +1171,7 @@ private fun ZoomableComicPage(source: ComicSource, url: String) {
             }
             .pointerInput(url) {
                 detectTapGestures(
+                    onTap = { onTap() },
                     onDoubleTap = {
                         if (scale > 1.4f) {
                             scale = 1f
@@ -976,7 +1209,14 @@ private fun ZoomableComicPage(source: ComicSource, url: String) {
         }
 
         // Save what the screen shows: a panel framed by pinch, or the whole page at 1x.
-        // It floats clear of the chapter footer and never scales with the artwork.
+        // It floats clear of the chapter footer, never scales with the artwork, and like
+        // every other control it is there only while the chrome is shown.
+        AnimatedVisibility(
+            visible = chromeVisible,
+            enter = fadeIn(tween(180)),
+            exit = fadeOut(tween(180)),
+            modifier = Modifier.align(Alignment.BottomEnd),
+        ) {
         Box(
             modifier = Modifier
                 .align(Alignment.BottomEnd)
@@ -996,7 +1236,58 @@ private fun ZoomableComicPage(source: ComicSource, url: String) {
                 color = if (flash == "SAVED ✓") ComicSkin.Accent else ComicSkin.Ink,
             )
         }
+        }
     }
+}
+
+/** One chapter inside the strip's loaded window: its index and its page URLs in order. */
+internal data class LoadedChapter(val chapterIndex: Int, val urls: List<String>)
+
+/** Total strip entries (chapter headers + pages) in [window]. */
+internal fun stripCount(window: List<LoadedChapter>): Int = window.sumOf { 1 + it.urls.size }
+
+/** Strip position of a chapter's header ([pageIndex] < 0) or one of its pages; -1 if absent. */
+internal fun stripPositionOf(window: List<LoadedChapter>, chapterIndex: Int, pageIndex: Int): Int {
+    var position = 0
+    for (loaded in window) {
+        if (loaded.chapterIndex == chapterIndex) {
+            return if (pageIndex < 0) position else position + 1 + pageIndex
+        }
+        position += 1 + loaded.urls.size
+    }
+    return -1
+}
+
+/** (chapter, page) at a strip [position]; page is -1 on a chapter header. Null past the end. */
+internal fun stripEntryAt(window: List<LoadedChapter>, position: Int): Pair<Int, Int>? {
+    var remaining = position
+    for (loaded in window) {
+        if (remaining == 0) return loaded.chapterIndex to -1
+        if (remaining <= loaded.urls.size) return loaded.chapterIndex to remaining - 1
+        remaining -= 1 + loaded.urls.size
+    }
+    return null
+}
+
+/** Reading position at a strip [position]: a header reads as its chapter's first page. */
+internal fun progressAt(window: List<LoadedChapter>, position: Int): Pair<Int, Int> {
+    val entry = stripEntryAt(window, position)
+        ?: window.lastOrNull()?.let { it.chapterIndex to it.urls.lastIndex.coerceAtLeast(0) }
+        ?: return 0 to 0
+    return if (entry.second < 0) entry.first to 0 else entry
+}
+
+/** [entry]'s index in the window's flat page order (for warm-ahead); -1 if not loaded. */
+internal fun ordinalOf(window: List<LoadedChapter>, entry: Pair<Int, Int>): Int {
+    var ordinal = 0
+    for (loaded in window) {
+        if (loaded.chapterIndex == entry.first) {
+            return if (loaded.urls.isEmpty()) -1
+            else ordinal + entry.second.coerceIn(0, loaded.urls.lastIndex)
+        }
+        ordinal += loaded.urls.size
+    }
+    return -1
 }
 
 /**
