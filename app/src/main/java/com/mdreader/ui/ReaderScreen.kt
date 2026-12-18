@@ -27,8 +27,13 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -115,7 +120,9 @@ fun ReaderScreen(
     var blocks by remember(project.id) { mutableStateOf<List<Block>>(emptyList()) }
     var loading by remember(project.id) { mutableStateOf(true) }
     var loadError by remember(project.id) { mutableStateOf<String?>(null) }
-    var showChapters by remember { mutableStateOf(false) }
+    var indexOpen by remember(project.id) { mutableStateOf(false) }
+    // Immersive like the comic reader: system bars hidden, reader chrome on tap only.
+    var chromeVisible by remember(project.id) { mutableStateOf(false) }
     // The comments drawer over the text: target captured when the edge tab is tapped.
     var drawerOpen by remember(project.id) { mutableStateOf(false) }
     var drawerTarget by remember(project.id) { mutableStateOf<CommentTarget?>(null) }
@@ -303,6 +310,16 @@ fun ReaderScreen(
         loading = true
     }
 
+    ImmersiveSystemBars()
+
+    // The chrome dissolves after three idle seconds; scrolling (percent ticks) resets the
+    // clock, as do the drawers covering the page. A tap on the text brings it back.
+    LaunchedEffect(chromeVisible, drawerOpen, indexOpen) {
+        if (chromeVisible && !drawerOpen && !indexOpen) {
+            snapshotFlow { chapterPercent.value }.debounce(3_000).collect { chromeVisible = false }
+        }
+    }
+
     Box(modifier = Modifier.fillMaxSize()) {
     Column(
         modifier = Modifier
@@ -310,22 +327,37 @@ fun ReaderScreen(
             .background(MaterialTheme.colorScheme.background)
             .statusBarsPadding(),
     ) {
-        ReaderTopBar(
-            bookTitle = project.name,
-            onBack = { saveAndLeave() },
-            onIndex = { showChapters = true },
-            indexEnabled = chapters.isNotEmpty(),
-        )
-        ChapterRail(
-            percent = {
-                if (loading || loadError != null || blocks.isEmpty()) 0 else chapterPercent.value ?: 0
-            },
-        )
+        AnimatedVisibility(
+            visible = chromeVisible,
+            enter = fadeIn(tween(180)),
+            exit = fadeOut(tween(180)),
+        ) {
+            ReaderTopBar(
+                bookTitle = project.name,
+                onBack = { saveAndLeave() },
+                onIndex = { indexOpen = true },
+                indexEnabled = chapters.isNotEmpty(),
+            )
+        }
+        AnimatedVisibility(
+            visible = chromeVisible,
+            enter = fadeIn(tween(180)),
+            exit = fadeOut(tween(180)),
+        ) {
+            ChapterRail(
+                percent = {
+                    if (loading || loadError != null || blocks.isEmpty()) 0 else chapterPercent.value ?: 0
+                },
+            )
+        }
 
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .weight(1f),
+                .weight(1f)
+                .pointerInput(Unit) {
+                    detectTapGestures(onTap = { chromeVisible = !chromeVisible })
+                },
             contentAlignment = Alignment.TopCenter,
         ) {
             val message = loadError
@@ -406,7 +438,11 @@ fun ReaderScreen(
             }
         }
 
-        if (chapters.isNotEmpty()) {
+        AnimatedVisibility(
+            visible = chromeVisible && chapters.isNotEmpty(),
+            enter = fadeIn(tween(180)),
+            exit = fadeOut(tween(180)),
+        ) {
             ReaderFooter(
                 index = index,
                 total = total,
@@ -416,9 +452,21 @@ fun ReaderScreen(
         }
     }
 
-    // Comments ride the right edge as a vertical tab; the thread slides in over the text.
-    if (project.onlinePath != null && !drawerOpen && chapters.isNotEmpty()) {
-        CommentsEdgeTab(
+    // The edge tabs ride both sides even with the chrome hidden: INDEX on the left,
+    // COMMENTS on the right — each slides its drawer in over the text.
+    if (!indexOpen && !drawerOpen && chapters.isNotEmpty()) {
+        ReaderEdgeTab(
+            label = "INDEX",
+            dark = false,
+            left = true,
+            modifier = Modifier.align(Alignment.CenterStart),
+        ) {
+            indexOpen = true
+        }
+    }
+    if (project.onlinePath != null && !indexOpen && !drawerOpen && chapters.isNotEmpty()) {
+        ReaderEdgeTab(
+            label = "COMMENTS",
             dark = false,
             modifier = Modifier.align(Alignment.CenterEnd),
         ) {
@@ -445,17 +493,21 @@ fun ReaderScreen(
         )
     }
 
-    if (showChapters) {
-        ChapterListSheet(
+    SideDrawer(
+        visible = indexOpen,
+        side = DrawerSide.LEFT,
+        onDismiss = { indexOpen = false },
+    ) {
+        ChapterIndexPanel(
             project = project,
             currentIndex = index,
             textSizeLevel = textSizeLevel,
             onTextSizeChange = onTextSizeChange,
             onSelect = { selected ->
-                showChapters = false
+                indexOpen = false
                 goTo(selected)
             },
-            onDismiss = { showChapters = false },
+            onDismiss = { indexOpen = false },
         )
     }
     }

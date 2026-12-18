@@ -6,12 +6,15 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -51,9 +54,12 @@ import androidx.compose.ui.unit.sp
 import com.mdreader.data.Chapter
 import com.mdreader.data.Project
 
-@OptIn(ExperimentalMaterial3Api::class)
+/**
+ * The chapter index panel, full height inside the reader's left drawer: search, every
+ * chapter, and the text-size toggle at its foot.
+ */
 @Composable
-fun ChapterListSheet(
+fun ChapterIndexPanel(
     project: Project,
     currentIndex: Int,
     textSizeLevel: Int,
@@ -79,18 +85,10 @@ fun ChapterListSheet(
         if (trimmedQuery.isNotEmpty()) listState.scrollToItem(0)
     }
 
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        shape = RectangleShape,
-        containerColor = scheme.surfaceContainer,
-        scrimColor = Color.Black.copy(alpha = 0.32f),
-        tonalElevation = 0.dp,
-        dragHandle = { SheetGrip() },
-    ) {
         Column(
             modifier = Modifier
-                .fillMaxWidth()
+                .fillMaxSize()
+                .background(scheme.surfaceContainer)
                 .imePadding(),
         ) {
             Row(
@@ -106,6 +104,23 @@ fun ChapterListSheet(
                     modifier = Modifier.weight(1f),
                 )
                 Micro(text = "${chapters.size} files")
+                Spacer(Modifier.width(10.dp))
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clickable(onClick = onDismiss)
+                        .semantics {
+                            contentDescription = "Close chapter index"
+                            role = Role.Button
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = "✕",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = scheme.onSurface,
+                    )
+                }
             }
 
             SearchRow(
@@ -129,7 +144,7 @@ fun ChapterListSheet(
                     state = listState,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(max = 520.dp),
+                        .weight(1f),
                 ) {
                     itemsIndexed(
                         filtered,
@@ -183,7 +198,6 @@ fun ChapterListSheet(
                 }
             }
         }
-    }
 }
 
 @Composable

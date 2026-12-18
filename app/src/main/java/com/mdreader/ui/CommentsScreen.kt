@@ -603,19 +603,19 @@ private fun CommentRow(
     }
 }
 
+/** Which screen edge a reader drawer slides in from. */
+enum class DrawerSide { LEFT, RIGHT }
+
 /**
- * The reader's comments drawer: a scrim and a panel sliding in from the right edge over the
- * pages, hosting the same thread the detail page opens full-screen. Dismiss by tapping the
- * scrim; the exit slide mirrors the entrance.
+ * A reader side drawer: a scrim and a panel sliding in from one edge over the pages.
+ * Dismiss by tapping the scrim; the exit slide mirrors the entrance.
  */
 @Composable
-fun CommentsDrawer(
+fun SideDrawer(
     visible: Boolean,
-    target: CommentTarget,
-    dark: Boolean,
-    repository: CommentsRepository,
+    side: DrawerSide,
     onDismiss: () -> Unit,
-    onOpenAccount: () -> Unit,
+    content: @Composable () -> Unit,
 ) {
     Box(modifier = Modifier.fillMaxSize()) {
         AnimatedVisibility(
@@ -636,11 +636,17 @@ fun CommentsDrawer(
         }
         AnimatedVisibility(
             visible = visible,
-            enter = slideInHorizontally(initialOffsetX = { it }, animationSpec = tween(260)) +
-                fadeIn(tween(200)),
-            exit = slideOutHorizontally(targetOffsetX = { it }, animationSpec = tween(220)) +
-                fadeOut(tween(180)),
-            modifier = Modifier.align(Alignment.CenterEnd),
+            enter = slideInHorizontally(
+                initialOffsetX = { if (side == DrawerSide.LEFT) -it else it },
+                animationSpec = tween(260),
+            ) + fadeIn(tween(200)),
+            exit = slideOutHorizontally(
+                targetOffsetX = { if (side == DrawerSide.LEFT) -it else it },
+                animationSpec = tween(220),
+            ) + fadeOut(tween(180)),
+            modifier = Modifier.align(
+                if (side == DrawerSide.LEFT) Alignment.CenterStart else Alignment.CenterEnd,
+            ),
         ) {
             Box(
                 modifier = Modifier
@@ -648,23 +654,45 @@ fun CommentsDrawer(
                     .fillMaxWidth(0.88f)
                     .widthIn(max = 400.dp),
             ) {
-                CommentsScreen(
-                    state = CommentsUiState(target = target, dark = dark),
-                    repository = repository,
-                    onBack = onDismiss,
-                    onOpenAccount = onOpenAccount,
-                )
+                content()
             }
         }
     }
 }
 
+/** The comments drawer: the thread panel, sliding in from the right. */
+@Composable
+fun CommentsDrawer(
+    visible: Boolean,
+    target: CommentTarget,
+    dark: Boolean,
+    repository: CommentsRepository,
+    onDismiss: () -> Unit,
+    onOpenAccount: () -> Unit,
+) {
+    SideDrawer(visible = visible, side = DrawerSide.RIGHT, onDismiss = onDismiss) {
+        CommentsScreen(
+            state = CommentsUiState(target = target, dark = dark),
+            repository = repository,
+            onBack = onDismiss,
+            onOpenAccount = onOpenAccount,
+        )
+    }
+}
+
 /**
- * The reader's comments affordance: a slim vertical tab riding the right edge, its label
- * turned sideways. Always there (even with the chrome hidden) — it is the way in.
+ * A reader edge tab: a slim vertical pill riding one screen edge, its label turned sideways.
+ * Always there (even with the chrome hidden) — it is the way in. [left] mirrors it to the
+ * opposite edge: the turn and the recentring offset flip with it.
  */
 @Composable
-fun CommentsEdgeTab(dark: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
+fun ReaderEdgeTab(
+    label: String,
+    dark: Boolean,
+    left: Boolean = false,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
     val scheme = MaterialTheme.colorScheme
     val bg = if (dark) ComicSkin.Stage.copy(alpha = 0.88f) else scheme.surface.copy(alpha = 0.94f)
     val borderColor = if (dark) ComicSkin.LineSoft else scheme.onSurface
@@ -674,15 +702,15 @@ fun CommentsEdgeTab(dark: Boolean, modifier: Modifier = Modifier, onClick: () ->
     // The +46dp nudge recentres it so the turned visual hugs the right edge exactly.
     Box(
         modifier = modifier
-            .offset(x = 46.dp)
-            .graphicsLayer { rotationZ = -90f }
+            .offset(x = if (left) (-46).dp else 46.dp)
+            .graphicsLayer { rotationZ = if (left) 90f else -90f }
             .width(126.dp)
             .height(34.dp)
             .background(bg)
             .border(1.dp, borderColor)
             .clickable(onClick = onClick)
             .semantics {
-                contentDescription = "Open comments"
+                contentDescription = "Open $label"
                 role = Role.Button
             },
         contentAlignment = Alignment.Center,
@@ -696,7 +724,7 @@ fun CommentsEdgeTab(dark: Boolean, modifier: Modifier = Modifier, onClick: () ->
                 .background(if (dark) ComicSkin.Accent else scheme.primary),
         )
         Text(
-            text = "COMMENTS",
+            text = label,
             style = MaterialTheme.typography.labelSmall,
             color = labelColor,
             maxLines = 1,

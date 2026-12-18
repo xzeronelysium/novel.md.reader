@@ -137,7 +137,7 @@ fun ComicReaderScreen(
     var loadRequest by remember(project.id) { mutableIntStateOf(0) }
     // Where that fresh load should scroll to once its chapter arrives (null = zoom took it).
     var pendingRestore by remember(project.id) { mutableStateOf<Pair<Int, Int>?>(null) }
-    var showChapters by remember { mutableStateOf(false) }
+    var indexOpen by remember(project.id) { mutableStateOf(false) }
     var zoomChapter by remember { mutableStateOf<Int?>(null) }
     var zoomPage by remember { mutableStateOf<Int?>(null) }
     // The view this comic was last read in: the strip, or the zoom pager.
@@ -248,8 +248,8 @@ fun ComicReaderScreen(
 
     // The bars dissolve on their own: a few idle seconds (scrolling and zoom-swipes reset the
     // clock), or the index sheet covering them. A tap brings them straight back.
-    LaunchedEffect(chromeVisible, progressEntry, zoomPage, showChapters) {
-        if (chromeVisible && !showChapters) {
+    LaunchedEffect(chromeVisible, progressEntry, zoomPage, indexOpen, drawerOpen) {
+        if (chromeVisible && !indexOpen && !drawerOpen) {
             delay(3_000)
             chromeVisible = false
         }
@@ -395,7 +395,7 @@ fun ComicReaderScreen(
         }
     }
 
-    ImmersiveComicSystemBars()
+    ImmersiveSystemBars()
     BackHandler(enabled = zoomChapter == null) { leave() }
 
     // The strip and the floating bars share one stage; the bars dissolve into the pages.
@@ -592,23 +592,6 @@ fun ComicReaderScreen(
                         color = ComicSkin.Ink,
                     )
                 }
-                Spacer(Modifier.width(10.dp))
-                Box(
-                    modifier = Modifier
-                        .clickable(enabled = chapters.isNotEmpty()) { showChapters = true }
-                        .border(1.dp, ComicSkin.LineSoft)
-                        .padding(horizontal = 12.dp, vertical = 6.dp)
-                        .semantics {
-                            contentDescription = "Open chapter index"
-                            role = Role.Button
-                        },
-                ) {
-                    Text(
-                        text = "INDEX",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = ComicSkin.Ink,
-                    )
-                }
             }
         }
         }
@@ -691,10 +674,19 @@ fun ComicReaderScreen(
             }
         }
 
-        // Comments ride the right edge as a vertical tab, there even when the bars are not:
-        // the way into the drawer without giving up the immersive page.
-        if (!drawerOpen && window.isNotEmpty()) {
-            CommentsEdgeTab(
+        // The edge tabs ride both sides even when the bars are not: INDEX on the left,
+        // COMMENTS on the right — the ways into the drawers without giving up the page.
+        if (!indexOpen && !drawerOpen && window.isNotEmpty()) {
+            ReaderEdgeTab(
+                label = "INDEX",
+                dark = true,
+                left = true,
+                modifier = Modifier.align(Alignment.CenterStart),
+            ) {
+                indexOpen = true
+            }
+            ReaderEdgeTab(
+                label = "COMMENTS",
                 dark = true,
                 modifier = Modifier.align(Alignment.CenterEnd),
             ) {
@@ -774,62 +766,98 @@ fun ComicReaderScreen(
         }
     }
 
-    if (showChapters) {
-        ModalBottomSheet(
-            onDismissRequest = { showChapters = false },
-            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-            shape = RectangleShape,
-            containerColor = ComicSkin.Stage,
-            scrimColor = Color.Black.copy(alpha = 0.55f),
-            tonalElevation = 0.dp,
+    SideDrawer(
+        visible = indexOpen,
+        side = DrawerSide.LEFT,
+        onDismiss = { indexOpen = false },
+    ) {
+        ComicChapterIndexPanel(
+            currentChapter = progressEntry.first,
+            chapters = chapters,
+            onSelect = { selected ->
+                indexOpen = false
+                jumpToChapter(selected)
+            },
+            onClose = { indexOpen = false },
+        )
+    }
+}
+
+/** The chapter index panel, full height inside the left drawer. */
+@Composable
+private fun ComicChapterIndexPanel(
+    currentChapter: Int,
+    chapters: List<Chapter>,
+    onSelect: (Int) -> Unit,
+    onClose: () -> Unit,
+) {
+    val listState = rememberLazyListState(
+        initialFirstVisibleItemIndex = (currentChapter - 2).coerceAtLeast(0),
+    )
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(ComicSkin.Stage)
+            .navigationBarsPadding(),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = ScreenPad, vertical = 20.dp),
+            verticalAlignment = Alignment.Bottom,
         ) {
-            Column(modifier = Modifier.fillMaxWidth().navigationBarsPadding()) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = ScreenPad, vertical = 20.dp),
-                    verticalAlignment = Alignment.Bottom,
-                ) {
-                    Text(
-                        text = "Chapters",
-                        style = MaterialTheme.typography.titleLarge,
-                        color = ComicSkin.Ink,
-                        modifier = Modifier.weight(1f),
-                    )
-                    Micro(text = "${chapters.size}", color = ComicSkin.Sub)
-                }
-                Hairline(color = ComicSkin.Line)
-                LazyColumn(modifier = Modifier.fillMaxWidth().height(480.dp)) {
-                    items(chapters.size) { i ->
-                        val chapter = chapters[i]
-                        val on = i == currentChapter
-                        Column(modifier = Modifier.padding(horizontal = ScreenPad)) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable {
-                                        showChapters = false
-                                        jumpToChapter(i)
-                                    }
-                                    .padding(vertical = 13.dp),
-                            ) {
-                                Text(
-                                    text = "#${(i + 1).toString().padStart(3, '0')}",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = if (on) ComicSkin.Accent else ComicSkin.Sub,
-                                    modifier = Modifier.width(52.dp).padding(top = 8.dp),
-                                )
-                                Text(
-                                    text = chapter.title,
-                                    style = MaterialTheme.typography.bodyLarge,
-                                    color = if (on) ComicSkin.Accent else ComicSkin.Ink,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                            Hairline(color = ComicSkin.Line)
-                        }
+            Text(
+                text = "Chapters",
+                style = MaterialTheme.typography.titleLarge,
+                color = ComicSkin.Ink,
+                modifier = Modifier.weight(1f),
+            )
+            Micro(text = "${chapters.size}", color = ComicSkin.Sub)
+            Spacer(Modifier.width(10.dp))
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .clickable(onClick = onClose)
+                    .semantics {
+                        contentDescription = "Close chapter index"
+                        role = Role.Button
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = "✕",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = ComicSkin.Ink,
+                )
+            }
+        }
+        Hairline(color = ComicSkin.Line)
+        LazyColumn(state = listState, modifier = Modifier.weight(1f)) {
+            items(chapters.size) { i ->
+                val chapter = chapters[i]
+                val on = i == currentChapter
+                Column(modifier = Modifier.padding(horizontal = ScreenPad)) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onSelect(i) }
+                            .padding(vertical = 13.dp),
+                    ) {
+                        Text(
+                            text = "#${(i + 1).toString().padStart(3, '0')}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (on) ComicSkin.Accent else ComicSkin.Sub,
+                            modifier = Modifier.width(52.dp).padding(top = 8.dp),
+                        )
+                        Text(
+                            text = chapter.title,
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = if (on) ComicSkin.Accent else ComicSkin.Ink,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                     }
+                    Hairline(color = ComicSkin.Line)
                 }
             }
         }
