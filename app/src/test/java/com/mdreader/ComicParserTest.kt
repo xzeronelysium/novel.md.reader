@@ -70,22 +70,29 @@ class ComicParserTest {
     }
 
     @Test
-    fun `asura chapters skip the continue link and read newest first`() {
+    fun `asura chapters read newest first and hero links do not steal chapter 1`() {
+        // The page leads with "First Chapter" hero buttons (no spans) before the list;
+        // the list row for chapter 1 must own its slot at the end, not the hero's at the top.
         val html = """
+            <a href="/comics/x-a2cee785/chapter/1">First Chapter</a>
+            <a href="/comics/x-a2cee785/chapter/1">First Chapter</a>
             <a data-continue-link href="https://asurascans.com/comics/x-a2cee785/chapter/8#resume">Continue Reading</a>
             <a href="/comics/x-a2cee785/chapter/8"><div><span>Chapter <!-- -->8</span></div><span>23 hours ago</span></a>
             <a href="/comics/x-a2cee785/chapter/7"><div><span>Chapter <!-- -->7</span></div><span>1 day ago</span></a>
-            <a href="/comics/x-a2cee785/chapter/8"><span>Chapter 8</span></a>
+            <a href="/comics/x-a2cee785/chapter/1"><div><span>Chapter <!-- -->1</span></div><span>Aug 21, 2022</span></a>
             <a href="/novels/y/chapter/1"><span>Chapter 1</span></a>
         """.trimIndent()
 
         val chapters = AsuraParser.parseChapters(html, "https://asurascans.com")
 
-        assertEquals(2, chapters.size)
+        assertEquals(3, chapters.size)
         assertEquals("Chapter 8", chapters[0].title)
         assertEquals("/comics/x-a2cee785/chapter/8", chapters[0].path)
         assertEquals("23 hours ago", chapters[0].date)
         assertEquals("Chapter 7", chapters[1].title)
+        assertEquals("Chapter 1", chapters[2].title)
+        assertEquals("/comics/x-a2cee785/chapter/1", chapters[2].path)
+        assertEquals("Aug 21, 2022", chapters[2].date)
     }
 
     @Test

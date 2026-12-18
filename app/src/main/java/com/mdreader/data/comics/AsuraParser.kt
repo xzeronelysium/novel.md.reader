@@ -129,21 +129,29 @@ object AsuraParser {
         )
     }
 
-    /** The whole chapter list is server-rendered, newest first, including 300+ chapter series. */
+    /**
+     * The whole chapter list is server-rendered, newest first, including 300+ chapter series.
+     * Hero buttons above the list ("First Chapter", "Continue reading") link to chapters too,
+     * so when a chapter is linked more than once the LAST anchor wins: it sits at the chapter's
+     * list position carrying its title/date spans, while an early hero link would otherwise
+     * claim the slot and bury chapter 1 at the end of reading order once reversed.
+     */
     fun parseChapters(html: String, origin: String): List<ComicChapter> {
         val doc = Jsoup.parse(html, origin)
-        val seen = LinkedHashSet<String>()
-        return doc.select("a[href*=/chapter/]").mapNotNull { link ->
+        val byPath = LinkedHashMap<String, ComicChapter>()
+        for (link in doc.select("a[href*=/chapter/]")) {
             // "Continue reading" points at the same chapter with #resume; the list below owns it.
-            if (link.attr("href").contains("#")) return@mapNotNull null
-            val path = sitePath(link.absUrl("href"), origin) ?: return@mapNotNull null
-            if (!path.contains("/chapter/") || !seen.add(path)) return@mapNotNull null
+            if (link.attr("href").contains("#")) continue
+            val path = sitePath(link.absUrl("href"), origin) ?: continue
+            if (!path.contains("/chapter/")) continue
             val spans = link.select("span")
             val title = spans.firstOrNull()?.text()?.trim().orEmpty()
                 .ifEmpty { "Chapter ${path.substringAfterLast('/')}" }
             val date = spans.lastOrNull()?.text()?.trim()?.takeIf { it != title }.orEmpty()
-            ComicChapter(title = title, path = path, date = date)
+            byPath.remove(path)
+            byPath[path] = ComicChapter(title = title, path = path, date = date)
         }
+        return byPath.values.toList()
     }
 
     fun parsePages(html: String): List<String> {
