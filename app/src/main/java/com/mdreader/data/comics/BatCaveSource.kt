@@ -98,6 +98,14 @@ object BatCaveSource : ComicSource {
         return home.contains("/user/$username/", ignoreCase = true)
     }
 
+    /** The signed-in member's name from the header, or null when signed out (OAuth polling). */
+    suspend fun homepageUsername(): String? {
+        val home = runCatching { session.get("$origin/", gate) }.getOrNull() ?: return null
+        return Regex("href=\"/user/([^\"]+)/\"").findAll(home)
+            .firstOrNull { it.groupValues[1] !in setOf("login", "logout") }
+            ?.groupValues?.get(1)
+    }
+
     /** Logs out and drops every stored cookie for the host (the challenge re-clears itself). */
     suspend fun logout() {
         runCatching { session.get("$origin/index.php?action=logout", gate) }

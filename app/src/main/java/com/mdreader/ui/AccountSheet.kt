@@ -45,11 +45,20 @@ import com.mdreader.data.comments.CommentsException
 import com.mdreader.data.comments.CommentsRepository
 import kotlinx.coroutines.launch
 
-private data class AccountSource(val id: String, val name: String, val loginLabel: String, val hint: String)
+private data class AccountSource(
+    val id: String,
+    val name: String,
+    val loginLabel: String,
+    val hint: String,
+    val discord: Boolean = false,
+)
 
 private val ACCOUNT_SOURCES = listOf(
     AccountSource(AccountStore.SOURCE_ASURA, "Asura Scans", "Email", "Your Asura email and password."),
-    AccountSource(AccountStore.SOURCE_BATCAVE, "BatCave", "Username", "Your BatCave username and password."),
+    AccountSource(
+        AccountStore.SOURCE_BATCAVE, "BatCave", "Username",
+        "Your BatCave username and password.", discord = true,
+    ),
     AccountSource(AccountStore.SOURCE_FWN, "Free Web Novel", "Email", "Your Free Web Novel email and password."),
 )
 
@@ -60,7 +69,11 @@ private val ACCOUNT_SOURCES = listOf(
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun AccountsSheet(repository: CommentsRepository, onDismiss: () -> Unit) {
+fun AccountsSheet(
+    repository: CommentsRepository,
+    onDismiss: () -> Unit,
+    onGoogleAuth: (sourceId: String, provider: String) -> Unit,
+) {
     val scheme = MaterialTheme.colorScheme
     var tick by remember { mutableIntStateOf(0) }
     var expanded by remember { mutableStateOf<String?>(null) }
@@ -144,6 +157,12 @@ fun AccountsSheet(repository: CommentsRepository, onDismiss: () -> Unit) {
                     if (account == null && expanded == source.id) {
                         LoginForm(
                             source = source,
+                            onGoogle = { onGoogleAuth(source.id, "google") },
+                            onDiscord = if (source.discord) {
+                                { onGoogleAuth(source.id, "discord") }
+                            } else {
+                                null
+                            },
                             onLogin = { user, password ->
                                 runCatching { repository.login(source.id, user, password) }
                                     .onSuccess {
@@ -181,6 +200,8 @@ private fun loginErrorMessage(e: Throwable): String = when (e) {
 @Composable
 private fun LoginForm(
     source: AccountSource,
+    onGoogle: () -> Unit,
+    onDiscord: (() -> Unit)?,
     onLogin: suspend (user: String, password: String) -> String,
 ) {
     val scheme = MaterialTheme.colorScheme
@@ -231,6 +252,33 @@ private fun LoginForm(
                     .padding(8.dp)
                     .semantics {
                         contentDescription = "Log in to ${source.name}"
+                        role = Role.Button
+                    },
+            )
+        }
+        Spacer(Modifier.height(6.dp))
+        Micro(text = "Or continue with")
+        Spacer(Modifier.height(4.dp))
+        Micro(
+            text = "Continue with Google",
+            accent = true,
+            modifier = Modifier
+                .clickable(onClick = onGoogle)
+                .padding(8.dp)
+                .semantics {
+                    contentDescription = "Continue with Google on ${source.name}"
+                    role = Role.Button
+                },
+        )
+        if (onDiscord != null) {
+            Micro(
+                text = "Continue with Discord",
+                accent = true,
+                modifier = Modifier
+                    .clickable(onClick = onDiscord)
+                    .padding(8.dp)
+                    .semantics {
+                        contentDescription = "Continue with Discord on ${source.name}"
                         role = Role.Button
                     },
             )

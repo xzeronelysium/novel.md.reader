@@ -111,6 +111,7 @@ fun MDReaderApp() {
     val commentsRepo = remember { CommentsRepository(context.applicationContext) }
     var commentsUi by remember { mutableStateOf<CommentsUiState?>(null) }
     var showAccounts by remember { mutableStateOf(false) }
+    var oauthUi by remember { mutableStateOf<Pair<String, String>?>(null) }
 
     LaunchedEffect(Unit) {
         projects = withContext(Dispatchers.IO) { store.load() }
@@ -641,7 +642,16 @@ fun MDReaderApp() {
         }
     }
 
-    if (commentsUi != null) {
+    if (oauthUi != null) {
+        val (oauthSource, oauthProvider) = oauthUi!!
+        OAuthLoginScreen(
+            sourceId = oauthSource,
+            provider = oauthProvider,
+            repository = commentsRepo,
+            onDone = { oauthUi = null },
+            onCancel = { oauthUi = null },
+        )
+    } else if (commentsUi != null) {
         val ui = commentsUi!!
         CommentsScreen(
             state = ui,
@@ -973,7 +983,14 @@ fun MDReaderApp() {
     }
 
     if (showAccounts) {
-        AccountsSheet(repository = commentsRepo, onDismiss = { showAccounts = false })
+        AccountsSheet(
+            repository = commentsRepo,
+            onDismiss = { showAccounts = false },
+            onGoogleAuth = { sid, prov ->
+                showAccounts = false
+                oauthUi = sid to prov
+            },
+        )
     }
 }
 

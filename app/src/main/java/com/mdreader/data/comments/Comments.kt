@@ -534,6 +534,57 @@ class CommentsRepository(private val context: Context) {
         return account
     }
 
+    /**
+     * Finishes an Asura browser sign-in: [resultJson] is the WebView's evaluated
+     * `{a, r, u}` bundle (access token, refresh token, stored user JSON).
+     */
+    suspend fun finishAsuraOAuth(resultJson: String): SourceAccount? {
+        val inner = runCatching { org.json.JSONTokener(resultJson).nextValue() as? String }
+            .getOrNull() ?: return null
+        val obj = runCatching { JSONObject(inner) }.getOrNull() ?: return null
+        val access = obj.optString("a")
+        if (access.isEmpty()) return null
+        val user = runCatching { JSONObject(obj.optString("u")) }.getOrNull()
+        val username = listOf(
+            user?.optString("username").orEmpty(),
+            user?.optString("name").orEmpty(),
+            user?.optString("email").orEmpty(),
+            "Asura member",
+        ).first { it.isNotEmpty() }
+        val account = SourceAccount(
+            sourceId = AccountStore.SOURCE_ASURA,
+            username = username,
+            secret = access,
+            refresh = obj.optString("r"),
+        )
+        AccountStore.save(context, account)
+        return account
+    }
+
+    /** Polls BatCave's signed-in header after a browser sign-in; saves and returns when in. */
+    suspend fun pollBatCaveAccount(): SourceAccount? {
+        val username = BatCaveSource.homepageUsername() ?: return null
+        val account = SourceAccount(AccountStore.SOURCE_BATCAVE, username, secret = "cookie")
+        AccountStore.save(context, account)
+        return account
+    }
+
+    /** Polls Free Web Novel's auth state after a browser sign-in; saves and returns when in. */
+    suspend fun pollFwnAccount(): SourceAccount? {
+        val state = FwnComments.state()
+        if (!state.optBoolean("signed_in", false)) return null
+        val username = listOf(
+            state.optString("nickname"),
+            state.optString("username"),
+            state.optString("name"),
+            state.optString("email"),
+            "Free Web Novel member",
+        ).first { it.isNotEmpty() }
+        val account = SourceAccount(AccountStore.SOURCE_FWN, username, secret = "cookie")
+        AccountStore.save(context, account)
+        return account
+    }
+
     suspend fun logout(sourceId: String) {
         val account = account(sourceId)
         runCatching {
