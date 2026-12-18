@@ -43,6 +43,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -72,6 +73,7 @@ import com.mdreader.data.online.FreeWebNovelClient
 import com.mdreader.data.online.NovelHit
 import com.mdreader.data.online.OnlineException
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
 
 /** The two things the home root switches between: the shelf, and the sources' own listings. */
 enum class HomeTab(val label: String) {
@@ -81,6 +83,10 @@ enum class HomeTab(val label: String) {
 
 /** How long a browse page answers from memory before the site is asked again. */
 private const val BROWSE_TTL_MS = 5 * 60 * 1000L
+
+/** Items from the grid's end at which the next page starts loading: three rows of head start,
+ *  so a slow source (a challenge page, a rate gate) loads while the reader is still reading. */
+private const val PREFETCH_ITEMS = 9
 
 /**
  * The Library | Browse switch beside either title: plain words, the chosen one inked with a
@@ -316,8 +322,13 @@ private fun BrowseGrid(
     var appendFailed by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var tick by remember { mutableIntStateOf(0) }
+    val scope = rememberCoroutineScope()
 
-    suspend fun load(next: Int) {
+    suspend fun load(next: Int, append: Boolean) {
+        if (append) {
+            if (loadingMore) return
+            loadingMore = true
+        }
         try {
             val (fresh, more) = fetchBrowse(source, sort, next)
             val known = hits.map { it.path }.toSet()
@@ -332,6 +343,8 @@ private fun BrowseGrid(
             throw e
         } catch (e: Exception) {
             if (hits.isEmpty()) error = browseError(e) else appendFailed = true
+        } finally {
+            if (append) loadingMore = false
         }
     }
 
@@ -342,23 +355,24 @@ private fun BrowseGrid(
         error = null
         appendFailed = false
         loading = true
-        load(1)
+        load(1, append = false)
         loading = false
         refreshing = false
     }
 
     val gridState = rememberLazyGridState()
-    val atEnd by remember {
+    val nearEnd by remember {
         derivedStateOf {
             val last = gridState.layoutInfo.visibleItemsInfo.lastOrNull()
-            last != null && last.index >= gridState.layoutInfo.totalItemsCount - 1
+            last != null && last.index >= gridState.layoutInfo.totalItemsCount - PREFETCH_ITEMS
         }
     }
-    LaunchedEffect(atEnd, hits.size, appendFailed) {
-        if (atEnd && hasNext && !loading && !loadingMore && !appendFailed && hits.isNotEmpty()) {
-            loadingMore = true
-            load(page + 1)
-            loadingMore = false
+    // The append runs in the screen's own scope, never in this effect: the effect restarts on
+    // every scroll wiggle, and a slow source's fetch must not die (and strand its spinner)
+    // just because the reader moved a finger while it was loading.
+    LaunchedEffect(nearEnd, hits.size, appendFailed) {
+        if (nearEnd && hasNext && !loading && !loadingMore && !appendFailed && hits.isNotEmpty()) {
+            scope.launch { load(page + 1, append = true) }
         }
     }
 

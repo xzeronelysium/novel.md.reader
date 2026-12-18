@@ -260,6 +260,7 @@ fun ComicReaderScreen(
 
     /** Appends the next chapter to the strip, so scrolling flows straight into it. */
     suspend fun loadNextChapter() {
+        if (loadingNext) return
         val last = window.lastOrNull() ?: return
         val nextChapter = chapters.getOrNull(last.chapterIndex + 1) ?: return
         loadingNext = true
@@ -280,6 +281,7 @@ fun ComicReaderScreen(
 
     /** Prepends the previous chapter above the strip, keeping the same page on screen. */
     suspend fun loadPreviousChapter() {
+        if (loadingPrev) return
         val first = window.firstOrNull() ?: return
         val prevChapter = chapters.getOrNull(first.chapterIndex - 1) ?: return
         loadingPrev = true
@@ -304,7 +306,9 @@ fun ComicReaderScreen(
 
     // Reach the strip's loaded edge and the neighboring chapter joins it: near the last pages
     // of the last loaded chapter, the next appends; at the first loaded chapter's first page,
-    // the previous prepends. A failed append waits for its retry tap instead of looping.
+    // the previous prepends. A failed append waits for its retry tap instead of looping. The
+    // joins run in the reader's own scope: this effect restarts on every scroll step, and a
+    // fetch must not die mid-flight (restarting it again and again) because the reader moved.
     LaunchedEffect(progressEntry, window, appendFailed, prependFailed) {
         val last = window.lastOrNull()
         if (last != null && last.chapterIndex < chapters.lastIndex &&
@@ -312,14 +316,14 @@ fun ComicReaderScreen(
             progressEntry.first == last.chapterIndex &&
             progressEntry.second >= last.urls.lastIndex - 1
         ) {
-            loadNextChapter()
+            scope.launch { loadNextChapter() }
         }
         val first = window.firstOrNull()
         if (first != null && first.chapterIndex > 0 &&
             !loadingPrev && !prependFailed &&
             progressEntry.first == first.chapterIndex && progressEntry.second == 0
         ) {
-            loadPreviousChapter()
+            scope.launch { loadPreviousChapter() }
         }
     }
 
