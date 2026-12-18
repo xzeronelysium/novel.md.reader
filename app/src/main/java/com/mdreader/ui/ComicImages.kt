@@ -25,21 +25,6 @@ import androidx.compose.ui.input.pointer.pointerInput
 import com.mdreader.data.comics.ComicCache
 import com.mdreader.data.comics.ComicSource
 
-/** A comic cover, decoded at shelf/detail size and cached like the novel covers. */
-@Composable
-fun rememberComicCover(source: ComicSource?, url: String?, maxWidth: Int = 720): ImageBitmap? {
-    val context = LocalContext.current.applicationContext
-    var image by remember(url, source?.id) { mutableStateOf<ImageBitmap?>(null) }
-    LaunchedEffect(url, source) {
-        image = if (url.isNullOrEmpty() || source == null) {
-            null
-        } else {
-            ComicCache.bitmap(context, source, url, maxWidth = maxWidth)
-        }
-    }
-    return image
-}
-
 /**
  * One page of a webtoon: full width, its own height, a quiet placeholder while it downloads.
  * Compose measures the image once decoded, so the strip grows as pages arrive. A tap toggles

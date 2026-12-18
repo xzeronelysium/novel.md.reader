@@ -33,6 +33,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.platform.LocalContext
 import com.mdreader.data.comics.comicCoverBytes
+import com.mdreader.data.comics.decodeSampled
+import com.mdreader.data.comics.pruneDir
+import com.mdreader.data.comics.sha1Hex
 import com.mdreader.data.online.FreeWebNovelClient
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -60,49 +63,42 @@ internal object CoverCache {
         fields.getOrPut(cover) { cover.blurredField() }
     }
 
-    private fun file(context: Context, url: String): File {
-        val name = MessageDigest.getInstance("SHA-1").digest(url.toByteArray())
-            .joinToString("") { "%02x".format(it) }
-        return File(File(context.cacheDir, "covers").apply { mkdirs() }, name)
-    }
+    private fun file(context: Context, url: String): File =
+        File(File(context.cacheDir, "covers").apply { mkdirs() }, sha1Hex(url))
 
     /** Decodes at most [MAX_WIDTH] wide: a 40 dp thumbnail does not need a full-size bitmap. */
-    private fun decode(bytes: ByteArray): Bitmap? {
-        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-        var sample = 1
-        while (bounds.outWidth / (sample * 2) >= MAX_WIDTH) sample *= 2
-        val options = BitmapFactory.Options().apply { inSampleSize = sample }
-        return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
-    }
+    private fun decode(bytes: ByteArray): Bitmap? = decodeSampled(bytes, MAX_WIDTH, guardHuge = false)
 
-    /** Keeps the cover folder under its budget, oldest files first. */
-    private fun prune(dir: File) {
-        val files = dir.listFiles() ?: return
-        var total = files.sumOf { it.length() }
-        if (total <= DISK_MAX_BYTES) return
-        for (old in files.sortedBy { it.lastModified() }) {
-            if (total <= DISK_MAX_BYTES * 3 / 4) break
-            total -= old.length()
-            old.delete()
-        }
-    }
+    private val writesSincePrune = java.util.concurrent.atomic.AtomicInteger(0)
+
+    /** One load per URL at a time: lead card, detail header and grid cells share one flight. */
+    private val flights = java.util.concurrent.ConcurrentHashMap<String, kotlinx.coroutines.CompletableDeferred<ImageBitmap?>>()
 
     suspend fun load(context: Context, url: String): ImageBitmap? {
         memory.get(url)?.let { return it }
-        return withContext(Dispatchers.IO) {
-            val cached = file(context, url)
-            val bytes = if (cached.isFile) {
-                cached.readBytes()
-            } else {
-                (FreeWebNovelClient.loadCover(url) ?: comicCoverBytes(url))?.also { bytes ->
-                    runCatching {
-                        cached.writeBytes(bytes)
-                        prune(cached.parentFile!!)
+        val mine = kotlinx.coroutines.CompletableDeferred<ImageBitmap?>()
+        flights.putIfAbsent(url, mine)?.let { return it.await() }
+        try {
+            val result = withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) {
+                val cached = file(context, url)
+                val bytes = runCatching { cached.readBytes() }.getOrNull()
+                    ?: (FreeWebNovelClient.loadCover(url) ?: comicCoverBytes(url))?.also { fetched ->
+                        runCatching {
+                            cached.writeBytes(fetched)
+                            if (writesSincePrune.incrementAndGet() % 24 == 0) {
+                                pruneDir(cached.parentFile!!, DISK_MAX_BYTES)
+                            }
+                        }
                     }
-                }
+                bytes?.let(::decode)?.asImageBitmap()?.also { memory.put(url, it) }
             }
-            bytes?.let(::decode)?.asImageBitmap()?.also { memory.put(url, it) }
+            flights.remove(url, mine)
+            mine.complete(result)
+            return result
+        } catch (e: Throwable) {
+            flights.remove(url, mine)
+            mine.completeExceptionally(e)
+            throw e
         }
     }
 

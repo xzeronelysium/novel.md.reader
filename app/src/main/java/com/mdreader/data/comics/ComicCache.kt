@@ -14,6 +14,49 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
+
+/** SHA-1 hex cache-file name for a key string (page lists, images, covers). */
+internal fun sha1Hex(value: String): String =
+    MessageDigest.getInstance("SHA-1").digest(value.toByteArray())
+        .joinToString("") { "%02x".format(it) }
+
+/**
+ * Decodes at most [maxWidth] wide by halving. With [guardHuge], a native decode that would
+ * swallow the heap (over ~60MB of pixels) comes back to a 2048 ceiling instead.
+ */
+internal fun decodeSampled(bytes: ByteArray, maxWidth: Int, guardHuge: Boolean): Bitmap? = runCatching {
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+    var sample = 1
+    while (bounds.outWidth / (sample * 2) >= maxWidth) sample *= 2
+    if (guardHuge && sample == 1 && bounds.outWidth.toLong() * bounds.outHeight * 4 > 60L * 1024 * 1024) {
+        while (bounds.outWidth / (sample * 2) >= 2048) sample *= 2
+    }
+    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample })
+}.getOrNull()
+
+/** Keeps [dir] under [maxBytes], oldest files first, down to three quarters of the budget. */
+internal fun pruneDir(dir: File, maxBytes: Long) {
+    val files = dir.listFiles() ?: return
+    var total = files.sumOf { it.length() }
+    if (total <= maxBytes) return
+    for (old in files.sortedBy { it.lastModified() }) {
+        if (total <= maxBytes * 3 / 4) break
+        total -= old.length()
+        old.delete()
+    }
+}
+
+/** Writes via a sibling temp file + rename (direct write as fallback), so readers never see half a file. */
+internal fun writeAtomically(file: File, bytes: ByteArray) {
+    val temp = File(file.parentFile, file.name + ".tmp")
+    temp.writeBytes(bytes)
+    if (!temp.renameTo(file)) {
+        file.writeBytes(bytes)
+        temp.delete()
+    }
+}
 
 /**
  * Mihon's chapter cache, reduced to what the reader needs: page lists live for an hour (the site
@@ -34,9 +77,13 @@ internal object ComicCache {
     private fun root(context: Context, kind: String): File =
         File(File(context.cacheDir, "comic_cache"), kind).apply { mkdirs() }
 
-    private fun key(value: String): String =
-        MessageDigest.getInstance("SHA-1").digest(value.toByteArray())
-            .joinToString("") { "%02x".format(it) }
+    private fun key(value: String): String = sha1Hex(value)
+
+    private val writesSincePrune = AtomicInteger(0)
+
+    private fun pruneThrottled(dir: File) {
+        if (writesSincePrune.incrementAndGet() % 24 == 0) pruneDir(dir, DISK_MAX_BYTES)
+    }
 
     /** One chapter-list fetch at a time: the reader and the prefetch share a flight, not a site hit. */
     private val pageFlights = ConcurrentHashMap<String, CompletableDeferred<List<String>>>()
@@ -60,17 +107,13 @@ internal object ComicCache {
             val pages = withContext(NonCancellable) {
                 val fetched = source.pages(chapterPath)
                 withContext(Dispatchers.IO) {
-                    val temp = File(file.parentFile, file.name + ".tmp")
-                    temp.writeText(
+                    writeAtomically(
+                        file,
                         buildString {
                             appendLine(System.currentTimeMillis() + PAGE_TTL_MS)
                             fetched.forEach { appendLine(it) }
-                        },
+                        }.toByteArray(),
                     )
-                    if (!temp.renameTo(file)) {
-                        file.writeText(temp.readText())
-                        temp.delete()
-                    }
                 }
                 fetched
             }
@@ -123,8 +166,8 @@ internal object ComicCache {
                     fresh -> runCatching { file.readBytes() }.getOrNull()
                     else -> runCatching { source.imageBytes(url) }.getOrNull()?.also { downloaded ->
                         runCatching {
-                            file.writeBytes(downloaded)
-                            prune(file.parentFile!!)
+                            writeAtomically(file, downloaded)
+                            pruneThrottled(file.parentFile!!)
                         }
                     }
                 }
@@ -143,27 +186,5 @@ internal object ComicCache {
     /** True source pixels: no downsampling at all (the memory guard below still applies). */
     const val NATIVE_WIDTH = Int.MAX_VALUE
 
-    private fun decode(bytes: ByteArray, maxWidth: Int): Bitmap? = runCatching {
-        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-        var sample = 1
-        while (bounds.outWidth / (sample * 2) >= maxWidth) sample *= 2
-        // A native decode that would swallow the heap comes back to a 2048 ceiling instead;
-        // webtoon pages are nowhere near this, but one hostile image must not OOM the reader.
-        if (sample == 1 && bounds.outWidth.toLong() * bounds.outHeight * 4 > 60L * 1024 * 1024) {
-            while (bounds.outWidth / (sample * 2) >= 2048) sample *= 2
-        }
-        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample })
-    }.getOrNull()
-
-    private fun prune(dir: File) {
-        val files = dir.listFiles() ?: return
-        var total = files.sumOf { it.length() }
-        if (total <= DISK_MAX_BYTES) return
-        for (old in files.sortedBy { it.lastModified() }) {
-            if (total <= DISK_MAX_BYTES * 3 / 4) break
-            total -= old.length()
-            old.delete()
-        }
-    }
+    private fun decode(bytes: ByteArray, maxWidth: Int): Bitmap? = decodeSampled(bytes, maxWidth, guardHuge = true)
 }

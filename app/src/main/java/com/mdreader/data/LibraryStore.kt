@@ -1,6 +1,7 @@
 package com.mdreader.data
 
 import android.content.Context
+import com.mdreader.data.comics.writeAtomically
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -31,6 +32,11 @@ class LibraryStore(private val filesDir: File) {
     private var storageRootName: String? = null
     private var loaded = false
     private var textSizeLevel = 1
+
+    private companion object {
+        const val MAX_PROGRESS_ENTRIES = 512
+        const val MAX_HISTORY_ENTRIES = 30
+    }
 
     @Synchronized
     fun load(): List<Project> {
@@ -69,6 +75,7 @@ class LibraryStore(private val filesDir: File) {
         ensureLoaded()
         projects.removeAll { it.id == id }
         progressById.remove(id)
+        comicZoomById.remove(id)
         persistLibrary()
         persistProgress()
     }
@@ -101,6 +108,7 @@ class LibraryStore(private val filesDir: File) {
         val existing = progressById[projectId]
         if (existing != null && existing.copy(updatedAt = 0) == progress.copy(updatedAt = 0)) return
         progressById[projectId] = progress.copy(updatedAt = System.currentTimeMillis())
+        pruneProgress()
         persistProgress()
     }
 
@@ -115,9 +123,15 @@ class LibraryStore(private val filesDir: File) {
     @Synchronized
     fun recordHistory(entry: ReadingHistory) {
         ensureLoaded()
+        val existing = historyById[entry.id]
+        if (
+            existing != null &&
+            existing.copy(updatedAt = 0) == entry.copy(updatedAt = 0) &&
+            historyById.keys.lastOrNull() == entry.id
+        ) return
         historyById.remove(entry.id)
         historyById[entry.id] = entry.copy(updatedAt = System.currentTimeMillis())
-        while (historyById.size > 30) historyById.remove(historyById.keys.first())
+        while (historyById.size > MAX_HISTORY_ENTRIES) historyById.remove(historyById.keys.first())
         persistHistory()
     }
 
@@ -227,7 +241,7 @@ class LibraryStore(private val filesDir: File) {
                         val item = entries.getJSONObject(i)
                         val entry = ReadingHistory(
                             id = item.getString("id"),
-                            kind = if (item.optString("kind") == "COMIC") ProjectKind.COMIC else ProjectKind.NOVEL,
+                            kind = parseProjectKind(item.optString("kind")),
                             sourceId = item.optString("sourceId").ifEmpty { null },
                             onlinePath = item.optString("onlinePath"),
                             title = item.optString("title"),
@@ -262,7 +276,20 @@ class LibraryStore(private val filesDir: File) {
                 )
             }
         }
+        pruneProgress()
     }
+
+    private fun pruneProgress() {
+        while (progressById.size > MAX_PROGRESS_ENTRIES) {
+            val eldest = progressById.minByOrNull { it.value.updatedAt }?.key ?: break
+            progressById.remove(eldest)
+        }
+    }
+
+    // Library files spell this "comic"; history files spell it "COMIC". Read either spelling,
+    // but keep writing each file's established format.
+    private fun parseProjectKind(raw: String): ProjectKind =
+        if (raw.equals("COMIC", ignoreCase = true)) ProjectKind.COMIC else ProjectKind.NOVEL
 
     private fun readProject(item: JSONObject): Project {
         val chaptersArray = item.optJSONArray("chapters") ?: JSONArray()
@@ -300,7 +327,7 @@ class LibraryStore(private val filesDir: File) {
             rating = item.optString("rating"),
             votes = item.optInt("votes", 0),
             summaryAt = item.optLong("summaryAt", 0L),
-            kind = if (item.optString("kind") == "comic") ProjectKind.COMIC else ProjectKind.NOVEL,
+            kind = parseProjectKind(item.optString("kind")),
             sourceId = item.optString("sourceId").ifEmpty { null },
         )
     }
@@ -343,7 +370,10 @@ class LibraryStore(private val filesDir: File) {
                     .put("chapters", chaptersArray)
             )
         }
-        writeAtomically(libraryFile, JSONObject().put("projects", projectArray).toString())
+        writeAtomically(
+            libraryFile,
+            JSONObject().put("projects", projectArray).toString().toByteArray(Charsets.UTF_8),
+        )
     }
 
     /** Position and text size: small and written on every scroll pause. */
@@ -365,7 +395,10 @@ class LibraryStore(private val filesDir: File) {
                     .put("updatedAt", entry.updatedAt),
             )
         }
-        writeAtomically(historyFile, JSONObject().put("history", historyArray).toString())
+        writeAtomically(
+            historyFile,
+            JSONObject().put("history", historyArray).toString().toByteArray(Charsets.UTF_8),
+        )
     }
 
     private fun persistProgress() {
@@ -389,15 +422,6 @@ class LibraryStore(private val filesDir: File) {
             .put("comicZoom", zoomObject)
         storageRoot?.let { progressJson.put("storageRoot", it) }
         storageRootName?.let { progressJson.put("storageRootName", it) }
-        writeAtomically(progressFile, progressJson.toString())
-    }
-
-    private fun writeAtomically(target: File, text: String) {
-        val temp = File(target.parentFile, "${target.name}.tmp")
-        temp.writeText(text)
-        if (!temp.renameTo(target)) {
-            target.writeText(text)
-            temp.delete()
-        }
+        writeAtomically(progressFile, progressJson.toString().toByteArray(Charsets.UTF_8))
     }
 }

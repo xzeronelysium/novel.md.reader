@@ -63,12 +63,7 @@ dependencies {
     // The comic layer, for sites behind Cloudflare: HTTP/2 and browser-like header order.
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
 
-    // Archived Free Web Novel exploration (feature/free-web-novel): its client uses Ktor.
-    implementation("io.ktor:ktor-client-core:3.1.3")
-    implementation("io.ktor:ktor-client-android:3.1.3")
-
     testImplementation("junit:junit:4.13.2")
     // The android.jar stubs of org.json throw on the JVM; tests need the real thing.
     testImplementation("org.json:json:20240303")
-    testImplementation("io.ktor:ktor-client-mock:3.1.3")
 }

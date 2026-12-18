@@ -66,7 +66,7 @@ internal class ChallengeSession(
             return solveAndRetry(url, body, gate, form, e)
         } catch (e: ComicException) {
             // A cold jar gets a decoy 404; one solve + retry is the same move as a challenge.
-            if (decoyNotFound && e.message?.contains("404") == true) return solveAndRetry(url, body, gate, form, e)
+            if (decoyNotFound && e.status == 404) return solveAndRetry(url, body, gate, form, e)
             throw e
         }
     }

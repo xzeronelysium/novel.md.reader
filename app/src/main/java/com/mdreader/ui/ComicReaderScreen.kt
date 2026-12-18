@@ -79,6 +79,7 @@ import androidx.compose.ui.unit.dp
 import com.mdreader.data.AccountStore
 import com.mdreader.data.Chapter
 import com.mdreader.data.Progress
+import com.mdreader.data.comments.CommentKind
 import com.mdreader.data.comments.CommentTarget
 import com.mdreader.data.comments.CommentsRepository
 import com.mdreader.data.Project
@@ -156,7 +157,7 @@ fun ComicReaderScreen(
         return if (source.id == AccountStore.SOURCE_ASURA) {
             CommentTarget(
                 sourceId = AccountStore.SOURCE_ASURA,
-                kind = CommentTarget.CHAPTER,
+                kind = CommentKind.CHAPTER,
                 seriesPath = project.onlinePath.orEmpty(),
                 chapterPath = chapter?.uri.orEmpty(),
                 label = chapter?.name.orEmpty(),
@@ -164,7 +165,7 @@ fun ComicReaderScreen(
         } else {
             CommentTarget(
                 sourceId = source.id,
-                kind = CommentTarget.SERIES,
+                kind = CommentKind.SERIES,
                 seriesPath = project.onlinePath.orEmpty(),
                 label = project.name,
             )

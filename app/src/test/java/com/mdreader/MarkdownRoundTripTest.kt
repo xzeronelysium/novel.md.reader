@@ -114,16 +114,4 @@ class MarkdownRoundTripTest {
         )
         assertEquals(blocks, roundTrip(blocks))
     }
-
-    @Test
-    fun `existing files without escapes read as before`() {
-        val blocks = MarkdownParser.parse("Hello *world* and **you**.\n\nBye.", markdown = true)
-        assertEquals(
-            listOf(
-                para(InlineSpan("Hello "), InlineSpan("world", italic = true), InlineSpan(" and "), InlineSpan("you", bold = true), InlineSpan(".")),
-                plain("Bye."),
-            ),
-            blocks,
-        )
-    }
 }

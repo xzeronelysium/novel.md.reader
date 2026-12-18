@@ -1,6 +1,7 @@
 package com.mdreader.data.comics
 
 import android.content.Context
+import com.mdreader.data.AccountStore
 import com.mdreader.data.BrowseSort
 import com.mdreader.data.comments.CommentEntry
 import org.jsoup.nodes.Element
@@ -15,7 +16,9 @@ import java.net.URLEncoder
  * configuration here.
  */
 object BatCaveSource : ComicSource {
-    override val id = "batcave"
+    override val id = AccountStore.SOURCE_BATCAVE
+    override fun ownsPath(path: String): Boolean =
+        path.startsWith("/comix/") || path.startsWith("/reader/")
     override val name = "BatCave"
     override val origin = "https://batcave.biz"
 
@@ -32,13 +35,14 @@ object BatCaveSource : ComicSource {
 
     override suspend fun search(query: String, page: Int): ComicSearchPage {
         val path = "/search/" + URLEncoder.encode(query.trim(), "UTF-8") + if (page > 1) "/page/$page" else ""
-        val html = session.get(url(path), gate)
-        return ComicSearchPage(
-            hits = BatCaveParser.parseSearch(html, origin),
-            hasNext = BatCaveParser.hasNextPage(html, page),
-            page = page,
-        )
+        return BatCaveParser.parseSearchPage(session.get(url(path), gate), origin, page)
     }
+
+    /** One memoized fetch per series page: details and chapters parse the same HTML. */
+    private suspend fun seriesHtmlMemo(path: String): String =
+        ComicMemo.remember("series-html|$id|$path", 10 * 60 * 1000L) {
+            session.get(url(path), gate)
+        }
 
     /**
      * Latest is the comics catalog itself, whose default sort is newest posts first. Popular is
@@ -55,12 +59,10 @@ object BatCaveSource : ComicSource {
     }
 
     override suspend fun details(path: String): ComicDetails =
-        BatCaveParser.parseDetails(session.get(url(path), gate), origin)
+        BatCaveParser.parseDetails(seriesHtmlMemo(path), origin)
 
-    override suspend fun chapters(seriesPath: String): List<ComicChapter> {
-        val html = session.get(url(seriesPath), gate)
-        return BatCaveParser.parseChapters(html)
-    }
+    override suspend fun chapters(seriesPath: String): List<ComicChapter> =
+        BatCaveParser.parseChapters(seriesHtmlMemo(seriesPath))
 
     override suspend fun pages(chapterPath: String): List<String> {
         val (newsId, chapterId) = BatCaveParser.chapterIds(chapterPath)
@@ -106,12 +108,10 @@ object BatCaveSource : ComicSource {
             ?.groupValues?.get(1)
     }
 
-    /** Logs out and drops every stored cookie for the host (the challenge re-clears itself). */
+    /** Logs out and drops this host's cookies only (the challenge re-clears itself). */
     suspend fun logout() {
         runCatching { session.get("$origin/index.php?action=logout", gate) }
-        val manager = android.webkit.CookieManager.getInstance()
-        manager.removeAllCookies(null)
-        manager.flush()
+        ComicOkHttp.clearHostCookies(origin)
     }
 
     override fun imageHeaders(url: String): Map<String, String> = mapOf("Referer" to "$origin/")
@@ -132,8 +132,20 @@ object AppContextHolder {
 /** Pure parsing for BatCave, testable against saved pages and JSON. */
 object BatCaveParser {
 
-    fun parseSearch(html: String, origin: String): List<ComicHit> {
+    fun parseSearch(html: String, origin: String): List<ComicHit> =
+        searchHits(org.jsoup.Jsoup.parse(html, origin), origin)
+
+    /** One parse serves both the hits and the pager's next-link check. */
+    fun parseSearchPage(html: String, origin: String, page: Int): ComicSearchPage {
         val doc = org.jsoup.Jsoup.parse(html, origin)
+        return ComicSearchPage(
+            hits = searchHits(doc, origin),
+            hasNext = hasNextFrom(doc, page),
+            page = page,
+        )
+    }
+
+    private fun searchHits(doc: org.jsoup.nodes.Document, origin: String): List<ComicHit> {
         val seen = LinkedHashSet<String>()
         return doc.select("#dle-content .readed, #dle-content article.readed").mapNotNull { item ->
             val link = item.selectFirst(".readed__title a[href], a[href*=/comix/]") ?: return@mapNotNull null
@@ -226,8 +238,10 @@ object BatCaveParser {
         }
     }
 
-    fun hasNextPage(html: String, page: Int): Boolean {
-        val doc = org.jsoup.Jsoup.parse(html, "https://batcave.biz")
+    fun hasNextPage(html: String, page: Int): Boolean =
+        hasNextFrom(org.jsoup.Jsoup.parse(html, "https://batcave.biz"), page)
+
+    private fun hasNextFrom(doc: org.jsoup.nodes.Document, page: Int): Boolean {
         return doc.select("a[href*=/search/][href*=/page/]").any {
             it.attr("href").contains("/page/${page + 1}")
         } || doc.select(".pagination a, .navigation a").any {

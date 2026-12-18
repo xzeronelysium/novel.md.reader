@@ -260,23 +260,6 @@ private fun SearchRow(
 }
 
 @Composable
-internal fun SheetGrip() {
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(top = 9.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Box(
-            modifier = Modifier
-                .width(30.dp)
-                .height(2.dp)
-                .background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)),
-        )
-    }
-}
-
-@Composable
 private fun ChapterRow(
     index: Int,
     title: String,

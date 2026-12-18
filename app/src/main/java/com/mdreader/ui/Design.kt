@@ -71,31 +71,6 @@ object ComicSkin {
 }
 
 /**
- * The system bars for a comic screen: black stage in both themes, so the status and navigation
- * icons read as paper while it shows, and hand the appearance back to the theme on leave.
- */
-@Composable
-fun ComicSystemBars() {
-    val view = LocalView.current
-    val context = LocalContext.current
-    val dark = isSystemInDarkTheme()
-    DisposableEffect(view, context, dark) {
-        val window = context.findActivity()?.window
-        if (window != null) {
-            val controller = WindowCompat.getInsetsController(window, view)
-            controller.isAppearanceLightStatusBars = false
-            controller.isAppearanceLightNavigationBars = false
-            onDispose {
-                controller.isAppearanceLightStatusBars = !dark
-                controller.isAppearanceLightNavigationBars = !dark
-            }
-        } else {
-            onDispose { }
-        }
-    }
-}
-
-/**
  * The readers' bars: hidden entirely so the artwork or text runs edge to edge, returning only
  * as a transient swipe from the screen's edge (the immersive mode every reader uses). Leaving
  * the reader shows the system bars again, with their theme-correct appearance restored.

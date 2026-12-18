@@ -22,8 +22,12 @@ internal object ComicOkHttp {
 
     /** Generous caps for an image or a chapter page; both are far below this in practice. */
     private const val MAX_BYTES = 12_000_000
+    private const val MAX_REQUESTS = 32
+    private const val MAX_REQUESTS_PER_HOST = 8
+    private const val IDLE_CONNECTIONS = 8
 
-    private val cookieJar = object : CookieJar {
+    /** The one cookie jar, shared with the WebView so clearances and logins carry over. */
+    internal val webViewCookieJar = object : CookieJar {
         override fun loadForRequest(url: HttpUrl): List<Cookie> {
             val header = CookieManager.getInstance().getCookie(url.toString()) ?: return emptyList()
             return header.split(';').mapNotNull { part ->
@@ -49,16 +53,16 @@ internal object ComicOkHttp {
     }
 
     private val client: OkHttpClient = OkHttpClient.Builder()
-        .cookieJar(cookieJar)
+        .cookieJar(webViewCookieJar)
         // Images load as a burst: eight lanes per host, not OkHttp's default five, and a
         // deeper idle pool so a chapter's keep-alive connections survive between pages.
         .dispatcher(
             okhttp3.Dispatcher().apply {
-                maxRequests = 32
-                maxRequestsPerHost = 8
+                maxRequests = MAX_REQUESTS
+                maxRequestsPerHost = MAX_REQUESTS_PER_HOST
             },
         )
-        .connectionPool(okhttp3.ConnectionPool(8, 5, TimeUnit.MINUTES))
+        .connectionPool(okhttp3.ConnectionPool(IDLE_CONNECTIONS, 5, TimeUnit.MINUTES))
         .connectTimeout(20, TimeUnit.SECONDS)
         .readTimeout(25, TimeUnit.SECONDS)
         .followRedirects(true)
@@ -74,12 +78,7 @@ internal object ComicOkHttp {
     suspend fun postForm(url: String, body: String, headers: Map<String, String> = emptyMap()): String =
         execute("POST", url, headers, body, "application/x-www-form-urlencoded")
 
-    /**
-     * One raw exchange answering with its HTTP status and body instead of throwing on an
-     * error status — for APIs whose error payloads carry the message worth showing
-     * (a failed login, a refused comment). Challenge pages still throw, as elsewhere.
-     */
-    suspend fun call(
+    suspend fun callAllowingErrorStatus(
         method: String,
         url: String,
         headers: Map<String, String> = emptyMap(),
@@ -89,11 +88,17 @@ internal object ComicOkHttp {
         val request = buildRequest(method, url, headers, body, contentType)
         try {
             client.newCall(request).execute().use { response ->
-                val text = response.body?.string().orEmpty()
                 if (response.header("cf-mitigated")?.equals("challenge", true) == true) {
                     throw ComicChallengeException("The site wants JavaScript before it shows content.")
                 }
-                if (text.length > MAX_BYTES) throw ComicException("The response was unexpectedly large.")
+                val text = response.body?.byteStream()?.use { stream ->
+                    String(
+                        readCappedBytes(stream, MAX_BYTES) {
+                            ComicException("The response was unexpectedly large.")
+                        },
+                        Charsets.UTF_8,
+                    )
+                }.orEmpty()
                 response.code to text
             }
         } catch (e: ComicException) {
@@ -124,11 +129,23 @@ internal object ComicOkHttp {
                 client.newCall(request).execute().use { response ->
                     if (!response.isSuccessful) return@use null
                     val body = response.body ?: return@use null
-                    if (body.contentLength() > MAX_BYTES) return@use null
-                    body.bytes()
+                    readCappedBytes(body.byteStream(), MAX_BYTES) {
+                        ComicException("The image was unexpectedly large.")
+                    }
                 }
             }.getOrNull()
         }
+
+    /** Expires every cookie stored for [origin] (one source's logout must not sign out the rest). */
+    internal fun clearHostCookies(origin: String) {
+        val manager = CookieManager.getInstance()
+        manager.getCookie(origin).orEmpty()
+            .split(';')
+            .map { it.substringBefore('=', "").trim() }
+            .filter { it.isNotEmpty() }
+            .forEach { name -> manager.setCookie(origin, "$name=; Max-Age=0; Path=/") }
+        manager.flush()
+    }
 
     /** Decodes an inline base64 image URI, or null when it is anything else. */
     internal fun dataUriBytes(url: String): ByteArray? {
@@ -188,21 +205,20 @@ internal object ComicOkHttp {
         val request = buildRequest(method, url, headers, body, mediaType)
         try {
             client.newCall(request).execute().use { response ->
-                val text = response.body?.string().orEmpty()
+                val text = response.body?.byteStream()?.use { stream ->
+                    String(
+                        readCappedBytes(stream, MAX_BYTES) {
+                            ComicException("The response was unexpectedly large.")
+                        },
+                        Charsets.UTF_8,
+                    )
+                }.orEmpty()
                 if (response.header("cf-mitigated")?.equals("challenge", true) == true) {
                     throw ComicChallengeException("The site wants JavaScript before it shows content.")
                 }
                 if (!response.isSuccessful) {
-                    throw ComicException(
-                        when (response.code) {
-                            403 -> "The site refused the request (403)."
-                            404 -> "That page no longer exists on the site."
-                            429 -> "The site is rate limiting. Wait a minute and try again."
-                            else -> "The site returned an error (${response.code})."
-                        },
-                    )
+                    throw ComicException(comicStatusMessage(response.code), status = response.code)
                 }
-                if (text.length > MAX_BYTES) throw ComicException("The response was unexpectedly large.")
                 text
             }
         } catch (e: ComicException) {

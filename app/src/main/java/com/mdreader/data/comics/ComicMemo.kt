@@ -31,8 +31,12 @@ internal object ComicMemo {
             val decision = mutex.withLock {
                 val entry = entries[key]
                 when {
-                    entry != null && System.currentTimeMillis() - entry.second < ttlMs ->
+                    entry != null && System.currentTimeMillis() - entry.second < ttlMs -> {
+                        // Freshen recency so eviction drops the cold half, not hot entries.
+                        entries.remove(key)
+                        entries[key] = entry
                         Decision.Hit(entry.first)
+                    }
 
                     flights[key] != null -> Decision.Join(flights.getValue(key))
 
@@ -51,7 +55,9 @@ internal object ComicMemo {
                 is Decision.Produce -> {
                     val key = key
                     try {
-                        val value = producer()
+                        // NonCancellable: a cancelled leader must not poison the flight
+                        // its joiners are waiting on.
+                        val value = kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) { producer() }
                         mutex.withLock {
                             entries.remove(key)
                             entries[key] = value to System.currentTimeMillis()

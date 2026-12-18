@@ -1,10 +1,19 @@
 package com.mdreader.data.online
 
 import com.mdreader.data.BrowseSort
+import com.mdreader.data.comics.readCappedBytes
 import com.mdreader.md.Block
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import java.util.concurrent.ConcurrentHashMap
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.SocketTimeoutException
@@ -59,15 +68,41 @@ object FreeWebNovelClient {
             }
         }
 
+    private val flights = ConcurrentHashMap<String, CompletableDeferred<Any?>>()
+
+    /**
+     * One fetch per key at a time: concurrent callers share its result instead of racing
+     * duplicates to the site. The producer runs non-cancellably, so one caller leaving
+     * mid-flight neither strands the joiners nor loses the result.
+     */
+    @Suppress("UNCHECKED_CAST")
+    private suspend fun <T : Any> singleFlight(key: String, producer: suspend () -> T): T {
+        val mine = CompletableDeferred<Any?>()
+        flights.putIfAbsent(key, mine)?.let { return it.await() as T }
+        try {
+            val value = withContext(NonCancellable) { producer() }
+            mine.complete(value)
+            return value
+        } catch (e: Throwable) {
+            mine.completeExceptionally(e)
+            throw e
+        } finally {
+            flights.remove(key, mine)
+        }
+    }
+
     suspend fun search(query: String, page: Int = 1, fresh: Boolean = false): List<NovelHit> {
         val term = query.trim()
         if (term.isEmpty()) return emptyList()
         val key = "$page\u0000$term"
         if (!fresh) memo(searches, key, SEARCH_TTL_MS)?.let { return it }
-        val encoded = URLEncoder.encode(term, "UTF-8")
-        val hits = FreeWebNovelParser.parseSearch(get("/search?keyword=$encoded&page=$page"))
-        remember(searches, key, hits, SEARCH_CACHE_MAX)
-        return hits
+        return singleFlight("search|$key") {
+            if (!fresh) memo(searches, key, SEARCH_TTL_MS)?.let { return@singleFlight it }
+            val encoded = URLEncoder.encode(term, "UTF-8")
+            val hits = FreeWebNovelParser.parseSearch(get("/search?keyword=$encoded&page=$page"))
+            remember(searches, key, hits, SEARCH_CACHE_MAX)
+            hits
+        }
     }
 
     /**
@@ -79,10 +114,13 @@ object FreeWebNovelClient {
         val base = if (sort == BrowseSort.Latest) "/sort/latest-release" else "/sort/most-popular"
         val key = "$sort\u0000$page"
         if (!fresh) memo(listings, key, PAGE_TTL_MS)?.let { return it }
-        val path = if (page == 1) base else "$base/$page"
-        val listing = FreeWebNovelParser.parseBrowse(get(path), base, page)
-        remember(listings, key, listing, SEARCH_CACHE_MAX)
-        return listing
+        return singleFlight("browse|$key") {
+            if (!fresh) memo(listings, key, PAGE_TTL_MS)?.let { return@singleFlight it }
+            val path = if (page == 1) base else "$base/$page"
+            val listing = FreeWebNovelParser.parseBrowse(get(path), base, page)
+            remember(listings, key, listing, SEARCH_CACHE_MAX)
+            listing
+        }
     }
 
     suspend fun loadAuthor(path: String, page: Int = 1): AuthorListing {
@@ -95,9 +133,12 @@ object FreeWebNovelClient {
     suspend fun loadNovelPage(path: String, fresh: Boolean = false): NovelDetails {
         require(FreeWebNovelParser.isNovelPath(path)) { "Not a novel path: $path" }
         if (!fresh) memo(pages, path, PAGE_TTL_MS)?.let { return it }
-        val details = FreeWebNovelParser.parseNovelDetails(get(path))
-        remember(pages, path, details, PAGE_CACHE_MAX)
-        return details
+        return singleFlight("page|$path") {
+            if (!fresh) memo(pages, path, PAGE_TTL_MS)?.let { return@singleFlight it }
+            val details = FreeWebNovelParser.parseNovelDetails(get(path))
+            remember(pages, path, details, PAGE_CACHE_MAX)
+            details
+        }
     }
 
     /** Novel details plus its complete chapter list (about one request per 200 chapters). */
@@ -115,14 +156,24 @@ object FreeWebNovelClient {
         onDetails(details)
         val first = loadChapterPage(path, 1)
         onPage(first, 1)
-        val pages = mutableListOf(first)
-        for (page in 2..first.totalPages) {
-            delay(LIST_PACE_MS)
-            val loaded = loadChapterPage(path, page)
-            pages += loaded
-            onPage(loaded, page)
+        // List pages are independent once page 1 reports the count: fetch a few at a
+        // time, paced inside the permit so the site still sees a polite rate.
+        val rest: List<ChapterPage> = if (first.totalPages <= 1) {
+            emptyList()
+        } else {
+            coroutineScope {
+                val permits = Semaphore(3)
+                (2..first.totalPages).map { page ->
+                    async {
+                        permits.withPermit {
+                            delay(LIST_PACE_MS)
+                            loadChapterPage(path, page).also { onPage(it, page) }
+                        }
+                    }
+                }.awaitAll()
+            }
         }
-        return OnlineNovel(details, FreeWebNovelParser.assembleChapters(pages))
+        return OnlineNovel(details, FreeWebNovelParser.assembleChapters(listOf(first) + rest))
     }
 
     /** One server page (40 chapters) of the list; the site's page number is verified. */
@@ -158,18 +209,13 @@ object FreeWebNovelClient {
                 connection.instanceFollowRedirects = false
                 connection.setRequestProperty("User-Agent", USER_AGENT)
                 if (connection.responseCode !in 200..299) return@withContext null
-                if (connection.contentLengthLong > MAX_COVER_BYTES) return@withContext null
-                val out = java.io.ByteArrayOutputStream()
-                connection.inputStream.use { input ->
-                    val buffer = ByteArray(8192)
-                    while (true) {
-                        val read = input.read(buffer)
-                        if (read < 0) break
-                        out.write(buffer, 0, read)
-                        if (out.size() > MAX_COVER_BYTES) return@withContext null
+                runCatching {
+                    connection.inputStream.use { input ->
+                        readCappedBytes(input, MAX_COVER_BYTES) {
+                            OnlineException("The response was unexpectedly large.")
+                        }
                     }
-                }
-                out.toByteArray()
+                }.getOrNull()
             } catch (e: IOException) {
                 null
             } finally {
@@ -222,7 +268,9 @@ object FreeWebNovelClient {
                     val body = if (encoding.contains("gzip")) GZIPInputStream(raw) else raw
                     // Read from the (possibly decompressed) stream, capped as it arrives, so a
                     // compressed response can never expand into an unbounded buffer.
-                    readCapped(body, MAX_BODY_BYTES).toString(Charsets.UTF_8)
+                    readCappedBytes(body, MAX_BODY_BYTES) {
+                        OnlineException("The response was unexpectedly large.")
+                    }.toString(Charsets.UTF_8)
                 }
             } catch (e: OnlineException) {
                 throw e
@@ -236,19 +284,4 @@ object FreeWebNovelClient {
                 connection.disconnect()
             }
         }
-
-    /** Reads [input] to the end, failing as soon as it grows past [maxBytes]. */
-    private fun readCapped(input: java.io.InputStream, maxBytes: Int): ByteArray {
-        val out = java.io.ByteArrayOutputStream()
-        val buffer = ByteArray(16 * 1024)
-        while (true) {
-            val read = input.read(buffer)
-            if (read < 0) break
-            out.write(buffer, 0, read)
-            if (out.size() > maxBytes) {
-                throw OnlineException("The response was unexpectedly large.")
-            }
-        }
-        return out.toByteArray()
-    }
 }

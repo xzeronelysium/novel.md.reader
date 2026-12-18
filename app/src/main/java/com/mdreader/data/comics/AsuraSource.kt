@@ -1,5 +1,6 @@
 package com.mdreader.data.comics
 
+import com.mdreader.data.AccountStore
 import com.mdreader.data.BrowseSort
 import java.net.URLEncoder
 
@@ -11,7 +12,8 @@ import java.net.URLEncoder
  * in [AsuraParser]; this object only fetches.
  */
 object AsuraSource : ComicSource {
-    override val id = "asura"
+    override val id = AccountStore.SOURCE_ASURA
+    override fun ownsPath(path: String): Boolean = path.startsWith("/comics/")
     override val name = "Asura Scans"
     override val origin = ASURA_ORIGIN
 
@@ -47,12 +49,18 @@ object AsuraSource : ComicSource {
     suspend fun chapterId(chapterPath: String): String? =
         AsuraParser.chapterId(session.get(resolve(chapterPath), gate), origin)
 
+    /** One memoized fetch per series page: details and chapters parse the same HTML. */
+    private suspend fun seriesHtml(path: String): String =
+        ComicMemo.remember("series-html|$id|$path", 10 * 60 * 1000L) {
+            session.get(resolve(path), gate)
+        }
+
     override suspend fun details(path: String): ComicDetails =
-        AsuraParser.parseDetails(session.get(resolve(path), gate), origin)
+        AsuraParser.parseDetails(seriesHtml(path), origin)
 
     override suspend fun chapters(seriesPath: String): List<ComicChapter> {
         // The site ships the full list (300+ chapters included), newest first.
-        val chapters = AsuraParser.parseChapters(session.get(resolve(seriesPath), gate), origin)
+        val chapters = AsuraParser.parseChapters(seriesHtml(seriesPath), origin)
         if (chapters.isEmpty()) throw ComicException("That series has no chapters yet.")
         return chapters.asReversed()
     }

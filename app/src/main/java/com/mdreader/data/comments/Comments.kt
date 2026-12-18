@@ -1,10 +1,8 @@
 package com.mdreader.data.comments
 
 import android.content.Context
-import android.webkit.CookieManager
 import com.mdreader.data.AccountStore
 import com.mdreader.data.SourceAccount
-import com.mdreader.data.comics.AsuraParser
 import com.mdreader.data.comics.AsuraSource
 import com.mdreader.data.comics.BatCaveParser
 import com.mdreader.data.comics.BatCaveSource
@@ -13,11 +11,7 @@ import com.mdreader.data.comics.ComicException
 import com.mdreader.data.comics.ComicMemo
 import com.mdreader.data.comics.ComicOkHttp
 import com.mdreader.data.online.FreeWebNovelClient
-import com.mdreader.data.online.FreeWebNovelParser
-import okhttp3.Cookie
-import okhttp3.CookieJar
 import okhttp3.FormBody
-import okhttp3.HttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONArray
@@ -43,20 +37,20 @@ data class CommentEntry(
 data class CommentPage(val entries: List<CommentEntry>, val hasNext: Boolean)
 
 /** What a comment thread hangs off: a series (or novel), or one chapter of it. */
+enum class CommentKind(val segment: String) {
+    SERIES("series"),
+    CHAPTER("chapters"),
+}
+
 data class CommentTarget(
     val sourceId: String,
-    val kind: String,
+    val kind: CommentKind,
     val seriesPath: String = "",
     val chapterPath: String = "",
     /** The site's numeric series id when the opening screen already knows it. */
     val remoteId: String = "",
     val label: String = "",
-) {
-    companion object {
-        const val SERIES = "series"
-        const val CHAPTER = "chapter"
-    }
-}
+)
 
 class CommentsException(message: String, val status: Int = 0, cause: Throwable? = null) :
     Exception(message, cause)
@@ -70,9 +64,9 @@ object AsuraComments {
     private const val API = "https://asurascans.com/api"
     private const val PAGE_SIZE = 20
 
-    suspend fun load(kind: String, id: String, offset: Int, token: String?): CommentPage {
-        val segment = if (kind == CommentTarget.CHAPTER) "chapters" else "series"
-        val (code, body) = ComicOkHttp.call(
+    suspend fun load(kind: CommentKind, id: String, offset: Int, token: String?): CommentPage {
+        val segment = kind.segment
+        val (code, body) = ComicOkHttp.callAllowingErrorStatus(
             "GET",
             "$API/$segment/$id/comments?sort=top&limit=$PAGE_SIZE&offset=$offset",
             headers = authHeaders(token),
@@ -84,16 +78,16 @@ object AsuraComments {
     }
 
     suspend fun post(
-        kind: String,
+        kind: CommentKind,
         id: String,
         token: String,
         text: String,
         replyToId: String? = null,
     ): CommentEntry? {
-        val segment = if (kind == CommentTarget.CHAPTER) "chapters" else "series"
+        val segment = kind.segment
         val url = if (replyToId != null) "$API/comments/$replyToId/replies"
         else "$API/$segment/$id/comments"
-        val (code, body) = ComicOkHttp.call(
+        val (code, body) = ComicOkHttp.callAllowingErrorStatus(
             "POST",
             url,
             headers = authHeaders(token),
@@ -107,7 +101,7 @@ object AsuraComments {
     }
 
     suspend fun login(email: String, password: String): SourceAccount {
-        val (code, body) = ComicOkHttp.call(
+        val (code, body) = ComicOkHttp.callAllowingErrorStatus(
             "POST",
             "$API/auth/login",
             body = JSONObject().put("email", email).put("password", password).toString(),
@@ -140,7 +134,7 @@ object AsuraComments {
     suspend fun refresh(refreshToken: String): Pair<String, String>? {
         if (refreshToken.isEmpty()) return null
         val (code, body) = runCatching {
-            ComicOkHttp.call(
+            ComicOkHttp.callAllowingErrorStatus(
                 "POST",
                 "$API/auth/refresh",
                 body = JSONObject().put("refresh_token", refreshToken).toString(),
@@ -157,7 +151,7 @@ object AsuraComments {
     suspend fun logout(account: SourceAccount) {
         if (account.refresh.isEmpty()) return
         runCatching {
-            ComicOkHttp.call(
+            ComicOkHttp.callAllowingErrorStatus(
                 "POST",
                 "$API/auth/logout",
                 body = JSONObject().put("refresh_token", account.refresh).toString(),
@@ -291,28 +285,8 @@ object FwnComments {
     private const val ORIGIN = "https://freewebnovel.com"
     private const val USER_AGENT = "novel.md.reader/1.1 (Android)"
 
-    private val cookieJar = object : CookieJar {
-        override fun loadForRequest(url: HttpUrl): List<Cookie> {
-            val header = CookieManager.getInstance().getCookie(url.toString()) ?: return emptyList()
-            return header.split(';').mapNotNull { part ->
-                val name = part.substringBefore('=', "").trim()
-                val value = part.substringAfter('=', "").trim()
-                if (name.isEmpty()) return@mapNotNull null
-                runCatching {
-                    Cookie.Builder().name(name).value(value).domain(url.host).path("/").build()
-                }.getOrNull()
-            }
-        }
-
-        override fun saveFromResponse(url: HttpUrl, cookies: List<Cookie>) {
-            val manager = CookieManager.getInstance()
-            cookies.forEach { manager.setCookie(url.toString(), it.toString()) }
-            manager.flush()
-        }
-    }
-
     private val http: OkHttpClient = OkHttpClient.Builder()
-        .cookieJar(cookieJar)
+        .cookieJar(ComicOkHttp.webViewCookieJar)
         .connectTimeout(15, java.util.concurrent.TimeUnit.SECONDS)
         .readTimeout(20, java.util.concurrent.TimeUnit.SECONDS)
         .build()
@@ -389,9 +363,7 @@ object FwnComments {
 
     suspend fun logout() {
         runCatching { post("/api/account_auth.php", form("action" to "logout")) }
-        val manager = CookieManager.getInstance()
-        manager.removeAllCookies(null)
-        manager.flush()
+        ComicOkHttp.clearHostCookies(ORIGIN)
     }
 
     /** Account state as the site's auth dialog sees it: csrf token and who is signed in. */
@@ -598,7 +570,7 @@ class CommentsRepository(private val context: Context) {
     }
 
     private suspend fun resolveAsuraId(target: CommentTarget): String {
-        if (target.kind == CommentTarget.CHAPTER) {
+        if (target.kind == CommentKind.CHAPTER) {
             val path = target.chapterPath
             return ComicMemo.remember("asura-chapter-id|$path", 30 * 60 * 1000L) {
                 AsuraSource.chapterId(path)
@@ -614,7 +586,7 @@ class CommentsRepository(private val context: Context) {
     }
 
     private suspend fun resolveFwnIds(target: CommentTarget): Pair<Int, Int> {
-        if (target.kind == CommentTarget.CHAPTER) {
+        if (target.kind == CommentKind.CHAPTER) {
             return FreeWebNovelClient.loadChapterConfig(target.chapterPath)
                 ?: throw CommentsException("Couldn't find that chapter's comment thread.")
         }

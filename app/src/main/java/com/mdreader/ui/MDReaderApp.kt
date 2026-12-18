@@ -20,6 +20,7 @@ import com.mdreader.data.AccountStore
 import com.mdreader.data.BrowseSort
 import com.mdreader.data.Chapter
 import com.mdreader.data.ChapterSource
+import com.mdreader.data.comments.CommentKind
 import com.mdreader.data.comments.CommentTarget
 import com.mdreader.data.comments.CommentsRepository
 import com.mdreader.data.ProjectKind
@@ -112,7 +113,7 @@ fun MDReaderApp() {
     val commentsRepo = remember { CommentsRepository(context.applicationContext) }
     var commentsUi by remember { mutableStateOf<CommentsUiState?>(null) }
     var showAccounts by remember { mutableStateOf(false) }
-    var oauthUi by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var oauthUi by remember { mutableStateOf<Pair<String, OAuthProvider>?>(null) }
     // Browse state lives at the root, which never leaves composition: opening a detail
     // and coming back lands on the same source, listing and scroll place, cache intact.
     var browseSource by rememberSaveable { mutableStateOf(DockSource.Novel) }
@@ -743,7 +744,7 @@ fun MDReaderApp() {
                 commentsUi = CommentsUiState(
                     target = CommentTarget(
                         sourceId = page.sourceId.orEmpty(),
-                        kind = CommentTarget.SERIES,
+                        kind = CommentKind.SERIES,
                         seriesPath = page.path,
                         remoteId = page.remoteId,
                         label = page.title,
@@ -815,7 +816,7 @@ fun MDReaderApp() {
                     commentsUi = CommentsUiState(
                         target = CommentTarget(
                             sourceId = AccountStore.SOURCE_FWN,
-                            kind = CommentTarget.SERIES,
+                            kind = CommentKind.SERIES,
                             seriesPath = path,
                             label = detail.details?.title.orEmpty(),
                         ),

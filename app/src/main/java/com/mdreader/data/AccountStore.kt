@@ -1,6 +1,7 @@
 package com.mdreader.data
 
 import android.content.Context
+import androidx.compose.runtime.mutableStateMapOf
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
@@ -35,11 +36,23 @@ object AccountStore {
     private const val IV_BYTES = 12
     private const val TAG_BITS = 128
 
-    val SOURCE_ASURA = "asura"
-    val SOURCE_BATCAVE = "batcave"
-    val SOURCE_FWN = "freewebnovel"
+    const val SOURCE_ASURA = "asura"
+    const val SOURCE_BATCAVE = "batcave"
+    const val SOURCE_FWN = "freewebnovel"
+
+    // Decrypted once per process, then served from memory: screens can read account state
+    // during composition (and recompose the moment a login or logout changes it) without
+    // a Keystore round-trip on every recomposition.
+    private val cache = mutableStateMapOf<String, SourceAccount?>()
 
     fun load(context: Context, sourceId: String): SourceAccount? {
+        if (sourceId !in cache) {
+            cache[sourceId] = decrypt(context, sourceId)
+        }
+        return cache[sourceId]
+    }
+
+    private fun decrypt(context: Context, sourceId: String): SourceAccount? {
         val stored = prefs(context).getString(sourceId, null) ?: return null
         return runCatching {
             val bytes = Base64.decode(stored, Base64.NO_WRAP)
@@ -68,11 +81,13 @@ object AccountStore {
             prefs(context).edit()
                 .putString(account.sourceId, Base64.encodeToString(encrypted, Base64.NO_WRAP))
                 .apply()
+            cache[account.sourceId] = account
         }
     }
 
     fun clear(context: Context, sourceId: String) {
         prefs(context).edit().remove(sourceId).apply()
+        cache[sourceId] = null
     }
 
     private fun prefs(context: Context) =

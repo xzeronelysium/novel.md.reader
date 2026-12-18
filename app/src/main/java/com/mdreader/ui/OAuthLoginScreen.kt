@@ -47,10 +47,13 @@ import kotlinx.coroutines.delay
  * for the sign-in to land — Asura's tokens in localStorage, the cookie sessions for
  * BatCave and Free Web Novel — then stores the account and closes.
  */
+/** The sign-in providers the browser flow offers. */
+enum class OAuthProvider { GOOGLE, DISCORD }
+
 @Composable
 fun OAuthLoginScreen(
     sourceId: String,
-    provider: String,
+    provider: OAuthProvider,
     repository: CommentsRepository,
     onDone: () -> Unit,
     onCancel: () -> Unit,
@@ -59,14 +62,14 @@ fun OAuthLoginScreen(
     val title = when (sourceId) {
         AccountStore.SOURCE_ASURA -> "Sign in to Asura Scans"
         AccountStore.SOURCE_BATCAVE ->
-            if (provider == "discord") "Sign in to BatCave with Discord"
+            if (provider == OAuthProvider.DISCORD) "Sign in to BatCave with Discord"
             else "Sign in to BatCave with Google"
         else -> "Sign in to Free Web Novel with Google"
     }
     val startUrl = when (sourceId) {
         AccountStore.SOURCE_ASURA -> "https://asurascans.com/api/auth/google"
         AccountStore.SOURCE_BATCAVE ->
-            if (provider == "discord") {
+            if (provider == OAuthProvider.DISCORD) {
                 "https://batcave.biz/index.php?do=auth-social&provider=discord&action=start"
             } else {
                 "https://batcave.biz/index.php?do=auth-social&action=go&provider=google"

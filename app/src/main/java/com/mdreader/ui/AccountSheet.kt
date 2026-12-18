@@ -72,7 +72,7 @@ private val ACCOUNT_SOURCES = listOf(
 fun AccountsSheet(
     repository: CommentsRepository,
     onDismiss: () -> Unit,
-    onGoogleAuth: (sourceId: String, provider: String) -> Unit,
+    onGoogleAuth: (sourceId: String, provider: OAuthProvider) -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
     var tick by remember { mutableIntStateOf(0) }
@@ -157,9 +157,9 @@ fun AccountsSheet(
                     if (account == null && expanded == source.id) {
                         LoginForm(
                             source = source,
-                            onGoogle = { onGoogleAuth(source.id, "google") },
+                            onGoogle = { onGoogleAuth(source.id, OAuthProvider.GOOGLE) },
                             onDiscord = if (source.discord) {
-                                { onGoogleAuth(source.id, "discord") }
+                                { onGoogleAuth(source.id, OAuthProvider.DISCORD) }
                             } else {
                                 null
                             },

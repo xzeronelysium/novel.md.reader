@@ -73,6 +73,7 @@ import androidx.compose.ui.unit.sp
 import com.mdreader.data.AccountStore
 import com.mdreader.data.Chapter
 import com.mdreader.data.ChapterSource
+import com.mdreader.data.comments.CommentKind
 import com.mdreader.data.comments.CommentTarget
 import com.mdreader.data.comments.CommentsRepository
 import com.mdreader.data.Progress
@@ -629,7 +630,7 @@ fun ReaderScreen(
         ) {
             drawerTarget = CommentTarget(
                 sourceId = AccountStore.SOURCE_FWN,
-                kind = CommentTarget.CHAPTER,
+                kind = CommentKind.CHAPTER,
                 seriesPath = project.onlinePath.orEmpty(),
                 chapterPath = chapters.getOrNull(currentChapter)?.uri.orEmpty(),
                 label = chapters.getOrNull(currentChapter)?.name.orEmpty(),

@@ -1,6 +1,7 @@
 package com.mdreader.data
 
 import android.content.Context
+import com.mdreader.data.comics.writeAtomically
 import com.mdreader.data.online.FreeWebNovelParser
 import com.mdreader.md.Block
 import com.mdreader.md.MarkdownWriter
@@ -33,7 +34,7 @@ fun Chapter.number(index: Int): Int =
  */
 class Vault(private val root: File) {
 
-    private val indexes = HashMap<String, Map<String, String>>()
+    private val indexes = LinkedHashMap<String, Map<String, String>>()
 
     fun folder(project: Project): File = File(root, safeFolder(project.id))
 
@@ -59,20 +60,15 @@ class Vault(private val root: File) {
     fun write(project: Project, chapter: Chapter, position: Int, markdown: String) {
         val dir = folder(project).apply { mkdirs() }
         val name = fileName(chapter, position)
-        val temp = File(dir, "$name.tmp")
-        temp.writeText(markdown)
         val target = File(dir, name)
-        if (!temp.renameTo(target)) {
-            temp.copyTo(target, overwrite = true)
-            temp.delete()
-        }
+        writeAtomically(target, markdown.toByteArray(Charsets.UTF_8))
 
         val previous = index(project)[chapter.uri]
         // The chapter's title changed since it was last saved: keep one file, not two.
         if (previous != null && previous != name) File(dir, previous).delete()
 
         File(dir, INDEX).appendText(JSONObject().put("p", chapter.uri).put("f", name).toString() + "\n")
-        indexes[project.id] = index(project) + (chapter.uri to name)
+        putIndex(project.id, index(project) + (chapter.uri to name))
     }
 
     /** Remembers what the folder is, so it still makes sense when opened outside the app. */
@@ -85,7 +81,8 @@ class Vault(private val root: File) {
         val keptAuthor = if (author.isNullOrBlank()) {
             File(dir, INFO).takeIf { it.isFile }?.readLines()?.firstOrNull { it.startsWith("author: ") }
         } else null
-        File(dir, INFO).writeText(
+        writeAtomically(
+            File(dir, INFO),
             buildString {
                 appendLine("---")
                 appendLine("title: ${quoted(project.name)}")
@@ -96,7 +93,7 @@ class Vault(private val root: File) {
                 appendLine("---")
                 appendLine()
                 appendLine("# ${project.name}")
-            },
+            }.toByteArray(Charsets.UTF_8),
         )
     }
 
@@ -119,18 +116,13 @@ class Vault(private val root: File) {
 
         val kept = current.filterKeys { it !in gone }
         // Same temp-then-rename as a chapter, so a crash leaves the old index or the new one.
-        val temp = File(dir, "$INDEX.tmp")
-        temp.writeText(
+        writeAtomically(
+            File(dir, INDEX),
             kept.entries.joinToString(separator = "") { (path, name) ->
                 JSONObject().put("p", path).put("f", name).toString() + "\n"
-            },
+            }.toByteArray(Charsets.UTF_8),
         )
-        val target = File(dir, INDEX)
-        if (!temp.renameTo(target)) {
-            temp.copyTo(target, overwrite = true)
-            temp.delete()
-        }
-        indexes[project.id] = kept
+        putIndex(project.id, kept)
     }
 
     /** Deletes everything downloaded for [project]. */
@@ -144,10 +136,17 @@ class Vault(private val root: File) {
     fun render(chapter: Chapter, blocks: List<Block>): String =
         "# ${chapter.title.replace(lineBreakRun, " ")}\n\n" + MarkdownWriter.write(blocks)
 
-    private fun index(project: Project): Map<String, String> = indexes.getOrPut(project.id) {
+    private fun index(project: Project): Map<String, String> {
+        indexes.remove(project.id)?.let { cached ->
+            indexes[project.id] = cached
+            return cached
+        }
         val dir = folder(project)
         val file = File(dir, INDEX)
-        if (!file.isFile) return@getOrPut emptyMap()
+        if (!file.isFile) {
+            putIndex(project.id, emptyMap())
+            return emptyMap()
+        }
         val map = LinkedHashMap<String, String>()
         file.forEachLine { line ->
             // A line torn by a crash simply doesn't parse and is skipped.
@@ -156,12 +155,21 @@ class Vault(private val root: File) {
             val name = entry.optString("f")
             if (path.isNotEmpty() && name.isNotEmpty()) map[path] = name
         }
-        map.filterValues { File(dir, it).isFile }
+        return map.filterValues { File(dir, it).isFile }.also { putIndex(project.id, it) }
+    }
+
+    private fun putIndex(projectId: String, value: Map<String, String>) {
+        indexes.remove(projectId)
+        indexes[projectId] = value
+        while (indexes.size > MAX_INDEXED_PROJECTS) {
+            indexes.remove(indexes.keys.first())
+        }
     }
 
     companion object {
         private const val INDEX = "_index.jsonl"
         private const val INFO = "_novel.md"
+        private const val MAX_INDEXED_PROJECTS = 32
 
         fun of(context: Context): Vault = Vault(File(context.filesDir, "vault"))
 

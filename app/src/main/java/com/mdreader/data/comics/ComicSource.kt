@@ -25,6 +25,9 @@ interface ComicSource {
     /** Headers a page/cover image needs, if any (a Referer, usually). */
     fun imageHeaders(url: String): Map<String, String> = emptyMap()
 
+    /** Whether a saved path belongs to this source even without a saved id (older entries). */
+    fun ownsPath(path: String): Boolean = false
+
     /** Image bytes; sources behind a challenge override this to use their own HTTP stack. */
     suspend fun imageBytes(url: String): ByteArray? = ComicHttp.bytes(url, imageHeaders(url))
 }
@@ -67,8 +70,17 @@ data class ComicChapter(
 /** Thrown when a site asks for JavaScript before it will serve content. */
 class ComicChallengeException(message: String, cause: Throwable? = null) : Exception(message, cause)
 
-/** Why a comic request produced no usable content. */
-class ComicException(message: String, cause: Throwable? = null) : Exception(message, cause)
+/** Why a comic request produced no usable content; [status] is the HTTP code when there is one. */
+class ComicException(message: String, cause: Throwable? = null, val status: Int = 0) :
+    Exception(message, cause)
+
+/** The one wording for an HTTP failure status, shared by both comic HTTP stacks. */
+internal fun comicStatusMessage(code: Int): String = when (code) {
+    403 -> "The site refused the request (403)."
+    404 -> "That page no longer exists on the site."
+    429 -> "The site is rate limiting. Wait a minute and try again."
+    else -> "The site returned an error ($code)."
+}
 
 /** The hardcoded sources, in the order the Add dock offers them. */
 object ComicSources {
@@ -79,15 +91,8 @@ object ComicSources {
     /** True when a saved chapter path belongs to a comic (used when routing an old entry). */
     fun forProject(sourceId: String?, path: String?): ComicSource? =
         byId(sourceId) ?: all.firstOrNull { source ->
-            path != null && (path.startsWith("${source.origin}/") || source.looksLikeItsPath(path))
+            path != null && (path.startsWith("${source.origin}/") || source.ownsPath(path))
         }
-}
-
-/** A source may recognise its own paths even without a saved id (older shelf entries). */
-internal fun ComicSource.looksLikeItsPath(path: String): Boolean = when (id) {
-    "asura" -> path.startsWith("/comics/")
-    "batcave" -> path.startsWith("/comix/") || path.startsWith("/reader/")
-    else -> false
 }
 
 /**

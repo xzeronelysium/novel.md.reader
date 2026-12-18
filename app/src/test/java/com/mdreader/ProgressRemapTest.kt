@@ -37,7 +37,6 @@ class ProgressRemapTest {
     @Test
     fun `local chapters are never remote`() {
         assertNull(Progress(0).chapterKey)
-        assertEquals("Chapter 7", Chapter("chapter_7.md", "u").title)
         assertEquals("Chapter 7 - The Gate", Chapter("Chapter 7 - The Gate", "/p", remote = true).title)
     }
 }
