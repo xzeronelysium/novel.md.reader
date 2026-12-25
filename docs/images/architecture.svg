@@ -1,0 +1,58 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 470" role="img" aria-label="Architecture: library and online sources feed one strip reader; rewrites layer over it with a cached provider catalogue">
+  <rect width="1200" height="470" fill="#f4eee1"/>
+  <defs>
+    <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0 0 L10 5 L0 10Z" fill="#1d1a16"/>
+    </marker>
+  </defs>
+  <g font-family="Georgia,serif" fill="#1d1a16">
+    <!-- sources -->
+    <rect x="40" y="60" width="230" height="74" rx="8" fill="#fffdf6" stroke="#1d1a16" stroke-width="4"/>
+    <rect x="40" y="160" width="230" height="74" rx="8" fill="#fffdf6" stroke="#1d1a16" stroke-width="4"/>
+    <rect x="40" y="260" width="230" height="74" rx="8" fill="#14120f" stroke="#1d1a16" stroke-width="4"/>
+    <text x="155" y="95" text-anchor="middle" font-size="21">Local folders</text>
+    <text x="155" y="122" text-anchor="middle" font-size="15" fill="#8a7f68">SAF · .md / .txt</text>
+    <text x="155" y="195" text-anchor="middle" font-size="21">FreeWebNovel</text>
+    <text x="155" y="222" text-anchor="middle" font-size="15" fill="#8a7f68">online novels</text>
+    <text x="155" y="295" text-anchor="middle" font-size="21" fill="#e8e2d2">Asura · BatCave</text>
+    <text x="155" y="322" text-anchor="middle" font-size="15" fill="#a79c82">comics</text>
+
+    <!-- library store -->
+    <rect x="340" y="150" width="220" height="94" rx="8" fill="#fffdf6" stroke="#1d1a16" stroke-width="4"/>
+    <text x="450" y="192" text-anchor="middle" font-size="21">Library</text>
+    <text x="450" y="218" text-anchor="middle" font-size="15" fill="#8a7f68">progress.json · vault/</text>
+
+    <!-- strip reader -->
+    <rect x="630" y="140" width="230" height="114" rx="8" fill="#1d1a16"/>
+    <text x="745" y="190" text-anchor="middle" font-size="22" fill="#f4eee1">Strip reader</text>
+    <text x="745" y="218" text-anchor="middle" font-size="15" fill="#a79c82">chapters join both ways</text>
+
+    <!-- rewrite layer -->
+    <rect x="630" y="300" width="230" height="104" rx="8" fill="#fffdf6" stroke="#c73e2c" stroke-width="4"/>
+    <text x="745" y="342" text-anchor="middle" font-size="21">AI rewrite</text>
+    <text x="745" y="368" text-anchor="middle" font-size="15" fill="#8a7f68">Bible memory · fidelity</text>
+    <text x="745" y="390" text-anchor="middle" font-size="15" fill="#8a7f68">batch ahead service</text>
+
+    <!-- catalogue -->
+    <rect x="930" y="60" width="230" height="104" rx="8" fill="#fffdf6" stroke="#1d1a16" stroke-width="4"/>
+    <text x="1045" y="102" text-anchor="middle" font-size="21">Provider catalogue</text>
+    <text x="1045" y="128" text-anchor="middle" font-size="15" fill="#8a7f68">models.dev · ETag cache</text>
+    <text x="1045" y="150" text-anchor="middle" font-size="15" fill="#8a7f68">compat / Anthropic / Google</text>
+
+    <!-- providers -->
+    <rect x="930" y="300" width="230" height="104" rx="8" fill="#fffdf6" stroke="#1d1a16" stroke-width="4"/>
+    <text x="1045" y="342" text-anchor="middle" font-size="21">Providers</text>
+    <text x="1045" y="368" text-anchor="middle" font-size="15" fill="#8a7f68">Ollama · Grok · API keys</text>
+    <text x="1045" y="390" text-anchor="middle" font-size="15" fill="#8a7f68">sealed in Keystore</text>
+  </g>
+  <g stroke="#1d1a16" stroke-width="4" fill="none">
+    <path d="M270 97 C 310 97, 300 180, 338 190" marker-end="url(#arr)"/>
+    <path d="M270 197 L338 197" marker-end="url(#arr)"/>
+    <path d="M270 297 C 310 297, 300 220, 338 210" marker-end="url(#arr)"/>
+    <path d="M560 197 L628 197" marker-end="url(#arr)"/>
+    <path d="M745 254 L745 298" marker-end="url(#arr)"/>
+    <path d="M860 345 C 900 345, 890 355, 928 355" marker-end="url(#arr)"/>
+    <path d="M1045 300 L1045 166" marker-end="url(#arr)"/>
+    <path d="M930 120 C 880 140, 870 160, 862 180" marker-end="url(#arr)"/>
+  </g>
+</svg>

@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 640" role="img" aria-label="Endless novel strip: chapters flow through one phone screen">
+  <rect width="900" height="640" fill="#f4eee1"/>
+  <!-- flowing chapter bands behind the phone -->
+  <g opacity="0.9">
+    <path d="M0 120 C 200 80, 700 160, 900 110 L900 190 C 700 240, 200 160, 0 200 Z" fill="#fffdf6" stroke="#1d1a16" stroke-width="4"/>
+    <path d="M0 430 C 200 390, 700 470, 900 420 L900 500 C 700 550, 200 470, 0 510 Z" fill="#fffdf6" stroke="#1d1a16" stroke-width="4"/>
+    <g stroke="#b3a686" stroke-width="5" stroke-linecap="round">
+      <path d="M40 140 H300"/><path d="M40 165 H240"/><path d="M600 140 H860"/><path d="M40 460 H260"/><path d="M620 470 H860"/>
+    </g>
+  </g>
+  <!-- chapter ornaments on the bands -->
+  <g fill="#c73e2c"><rect x="420" y="128" width="60" height="6"/><rect x="420" y="438" width="60" height="6"/></g>
+  <!-- the phone -->
+  <g>
+    <rect x="335" y="60" width="230" height="520" rx="26" fill="#1d1a16"/>
+    <rect x="348" y="84" width="204" height="448" rx="14" fill="#fffdf6"/>
+    <rect x="415" y="70" width="70" height="8" rx="4" fill="#f4eee1" opacity="0.7"/>
+    <!-- chapter heading in screen -->
+    <rect x="372" y="120" width="26" height="4" fill="#c73e2c"/>
+    <g stroke="#1d1a16" stroke-width="4" stroke-linecap="round">
+      <path d="M372 145 H528"/><path d="M372 165 H500"/>
+    </g>
+    <g stroke="#9b8f73" stroke-width="4" stroke-linecap="round">
+      <path d="M372 205 H528"/><path d="M372 225 H528"/><path d="M372 245 H470"/><path d="M372 285 H528"/><path d="M372 305 H510"/><path d="M372 325 H440"/>
+    </g>
+    <!-- second chapter joins mid-screen -->
+    <path d="M348 360 H552" stroke="#1d1a16" stroke-width="3" stroke-dasharray="7 6"/>
+    <rect x="372" y="382" width="26" height="4" fill="#c73e2c"/>
+    <g stroke="#9b8f73" stroke-width="4" stroke-linecap="round">
+      <path d="M372 407 H528"/><path d="M372 427 H505"/><path d="M372 447 H528"/><path d="M372 467 H460"/>
+    </g>
+    <!-- progress rail -->
+    <rect x="348" y="540" width="204" height="5" fill="#e2d7bd"/>
+    <rect x="348" y="540" width="120" height="5" fill="#c73e2c"/>
+  </g>
+  <!-- scroll arrows -->
+  <g stroke="#1d1a16" stroke-width="5" fill="none" stroke-linecap="round">
+    <path d="M250 250 V390"/><path d="M228 368 L250 392 L272 368"/>
+    <path d="M650 390 V250"/><path d="M628 272 L650 248 L672 272"/>
+  </g>
+  <text x="450" y="615" text-anchor="middle" font-family="Georgia,serif" font-size="24" letter-spacing="6" fill="#1d1a16">CHAPTERS FLOW, BOTH WAYS</text>
+</svg>

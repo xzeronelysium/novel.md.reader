@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 640" role="img" aria-label="Comic strip reader: panels flowing down a black stage">
+  <rect width="900" height="640" fill="#0d0c0a"/>
+  <!-- descending panels -->
+  <g stroke="#e8e2d2" stroke-width="4">
+    <rect x="120" y="40" width="300" height="150" fill="#171512"/>
+    <rect x="330" y="200" width="300" height="150" fill="#e8e2d2"/>
+    <rect x="120" y="360" width="300" height="150" fill="#171512"/>
+  </g>
+  <!-- panel art -->
+  <g fill="#e8e2d2">
+    <path d="M145 160 l55 -85 40 55 30 -40 45 70Z"/>
+    <circle cx="360" cy="95" r="20" fill="#0d0c0a" opacity="0.85"/>
+  </g>
+  <g fill="#14120f">
+    <path d="M355 320 l50 -80 38 52 28 -36 44 64Z"/>
+    <rect x="350" y="225" width="120" height="14" fill="#c73e2c"/>
+  </g>
+  <g fill="#e8e2d2">
+    <path d="M150 480 q60 -45 125 -12 q60 -30 115 6 q-110 40 -240 6Z"/>
+    <circle cx="200" cy="410" r="13"/>
+  </g>
+  <!-- speed lines -->
+  <g stroke="#e8e2d2" stroke-width="3" opacity="0.5" stroke-linecap="round">
+    <path d="M480 80 H560"/><path d="M500 110 H600"/><path d="M490 140 H570"/>
+    <path d="M480 410 H560"/><path d="M500 440 H600"/>
+  </g>
+  <!-- phone silhouette bottom right -->
+  <g>
+    <rect x="660" y="300" width="150" height="300" rx="18" fill="#171512" stroke="#e8e2d2" stroke-width="4"/>
+    <rect x="674" y="326" width="122" height="70" fill="#e8e2d2"/>
+    <rect x="674" y="406" width="122" height="70" fill="#2a2721"/>
+    <rect x="674" y="486" width="122" height="70" fill="#e8e2d2"/>
+    <path d="M686 380 l24 -30 18 22 14 -16 20 24Z" fill="#14120f"/>
+    <rect x="690" y="442" width="70" height="8" fill="#c73e2c"/>
+  </g>
+  <!-- halo glow behind phone -->
+  <circle cx="735" cy="430" r="150" fill="#e8e2d2" opacity="0.06"/>
+  <text x="450" y="610" text-anchor="middle" font-family="Georgia,serif" font-size="24" letter-spacing="6" fill="#e8e2d2">THE KURO STAGE</text>
+</svg>

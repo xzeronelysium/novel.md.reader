@@ -1,0 +1,54 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 640" role="img" aria-label="AI rewrite: a quill over a page, provider cards orbiting">
+  <rect width="900" height="640" fill="#f4eee1"/>
+  <!-- orbiting provider cards -->
+  <g stroke="#1d1a16" stroke-width="4">
+    <rect x="90" y="90" width="150" height="92" rx="10" fill="#fffdf6"/>
+    <rect x="660" y="80" width="150" height="92" rx="10" fill="#fffdf6"/>
+    <rect x="90" y="440" width="150" height="92" rx="10" fill="#fffdf6"/>
+    <rect x="660" y="450" width="150" height="92" rx="10" fill="#fffdf6"/>
+  </g>
+  <g stroke="#9b8f73" stroke-width="5" stroke-linecap="round">
+    <path d="M110 125 H220"/><path d="M110 150 H185"/>
+    <path d="M680 115 H790"/><path d="M680 140 H745"/>
+    <path d="M110 475 H220"/><path d="M110 500 H190"/>
+    <path d="M680 485 H790"/><path d="M680 510 H750"/>
+  </g>
+  <circle cx="222" cy="108" r="9" fill="#c73e2c"/><circle cx="792" cy="98" r="9" fill="#c73e2c"/>
+  <circle cx="222" cy="458" r="9" fill="#c73e2c"/><circle cx="792" cy="468" r="9" fill="#c73e2c"/>
+  <!-- orbit arcs -->
+  <g fill="none" stroke="#1d1a16" stroke-width="3" stroke-dasharray="2 9" stroke-linecap="round" opacity="0.7">
+    <path d="M240 135 C 360 60, 540 60, 660 125"/>
+    <path d="M240 490 C 360 565, 540 565, 660 500"/>
+    <path d="M165 182 C 120 300, 120 340, 165 440"/>
+    <path d="M735 172 C 780 300, 780 350, 735 450"/>
+  </g>
+  <!-- the page -->
+  <g>
+    <path d="M450 180 C 390 150, 320 148, 268 168 L 268 470 C 320 450, 390 452, 450 482 Z" fill="#fffdf6" stroke="#1d1a16" stroke-width="5" stroke-linejoin="round"/>
+    <path d="M450 180 C 510 150, 580 148, 632 168 L 632 470 C 580 450, 510 452, 450 482 Z" fill="#fffdf6" stroke="#1d1a16" stroke-width="5" stroke-linejoin="round"/>
+    <path d="M450 180 L450 482" stroke="#1d1a16" stroke-width="3"/>
+    <g stroke="#b3a686" stroke-width="5" stroke-linecap="round">
+      <path d="M295 215 H425"/><path d="M295 245 H425"/><path d="M295 275 H380"/>
+      <path d="M475 215 H605"/><path d="M475 245 H605"/><path d="M475 275 H540"/>
+    </g>
+    <!-- rewritten lines in fresh ink -->
+    <g stroke="#1d1a16" stroke-width="5" stroke-linecap="round">
+      <path d="M295 330 H425"/><path d="M295 360 H410"/><path d="M295 390 H425"/>
+    </g>
+    <path d="M475 330 q40 22 90 6 q-44 26 -90 -6Z" fill="#c73e2c"/>
+    <path d="M475 380 q55 28 120 8 q-60 34 -120 -8Z" fill="#1d1a16" opacity="0.85"/>
+  </g>
+  <!-- quill -->
+  <g transform="translate(560 300) rotate(24)">
+    <path d="M0 0 C 60 -90, 150 -120, 210 -105 C 180 -30, 90 40, 0 0Z" fill="#fffdf6" stroke="#1d1a16" stroke-width="4"/>
+    <path d="M6 -6 C 70 -60, 140 -88, 196 -92" fill="none" stroke="#1d1a16" stroke-width="3"/>
+    <path d="M0 0 L -46 120" stroke="#1d1a16" stroke-width="5" stroke-linecap="round"/>
+    <path d="M-46 120 l14 -4 -6 14Z" fill="#c73e2c"/>
+  </g>
+  <!-- sparkles -->
+  <g fill="#c73e2c">
+    <path d="M300 120 l5 14 14 5 -14 5 -5 14 -5 -14 -14 -5 14 -5Z"/>
+    <path d="M610 250 l4 11 11 4 -11 4 -4 11 -4 -11 -11 -4 11 -4Z"/>
+  </g>
+  <text x="450" y="600" text-anchor="middle" font-family="Georgia,serif" font-size="24" letter-spacing="6" fill="#1d1a16">REWRITTEN, WITH MEMORY</text>
+</svg>
