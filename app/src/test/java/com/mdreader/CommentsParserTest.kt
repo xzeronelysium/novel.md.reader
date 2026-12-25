@@ -1,8 +1,11 @@
 package com.mdreader
 
 import com.mdreader.data.comments.AsuraComments
+import com.mdreader.data.comments.CommentImage
 import com.mdreader.data.comments.FwnComments
 import com.mdreader.data.comics.BatCaveParser
+import okhttp3.MultipartBody
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -147,5 +150,32 @@ class CommentsParserTest {
         assertEquals("Reader2", entry.replies[0].author)
         assertTrue(entry.replies[0].spoiler)
         assertTrue(page.hasNext)
+    }
+
+    @Test
+    fun `asura post body carries an uploaded image as the site's composer does`() {
+        val plain = JSONObject(AsuraComments.postBody("hello", null, null))
+        assertEquals("hello", plain.getString("content"))
+        assertFalse(plain.has("media_urls"))
+        assertFalse(plain.has("parent_id"))
+
+        val withImage = JSONObject(AsuraComments.postBody("", "42", "https://cdn.example/x.gif"))
+        assertEquals("", withImage.getString("content"))
+        assertEquals("42", withImage.getString("parent_id"))
+        assertEquals("https://cdn.example/x.gif", withImage.getJSONArray("media_urls").getString(0))
+        assertEquals("https://cdn.example/x.gif", withImage.getString("image_url"))
+    }
+
+    @Test
+    fun `upload body is one image part with the file's name and type`() {
+        val image = CommentImage(byteArrayOf(1, 2, 3), "image/gif", "reaction.gif")
+        assertTrue(image.isGif)
+        val body = AsuraComments.uploadBody(image) as MultipartBody
+        assertEquals(1, body.size)
+        val part = body.part(0)
+        val headers = part.headers.toString()
+        assertTrue(headers.contains("name=\"image\""))
+        assertTrue(headers.contains("reaction.gif"))
+        assertEquals("image/gif", part.body.contentType().toString())
     }
 }

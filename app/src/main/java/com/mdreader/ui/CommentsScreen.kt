@@ -1,5 +1,15 @@
 package com.mdreader.ui
 
+import android.content.ClipboardManager
+import android.content.Context
+import android.graphics.ImageDecoder
+import android.graphics.drawable.AnimatedImageDrawable
+import android.net.Uri
+import android.os.Build
+import android.provider.OpenableColumns
+import android.widget.ImageView
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -39,6 +49,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -51,6 +62,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.ContentScale
@@ -63,13 +77,18 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.mdreader.data.AccountStore
 import com.mdreader.data.comments.CommentEntry
+import com.mdreader.data.comments.CommentImage
 import com.mdreader.data.comments.CommentTarget
 import com.mdreader.data.comments.CommentsException
 import com.mdreader.data.comments.CommentsRepository
 import com.mdreader.data.comics.ComicException
+import com.mdreader.data.comics.decodeSampled
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /** An open comment thread: its target, and the skin it was opened from. */
 data class CommentsUiState(val target: CommentTarget, val dark: Boolean)
@@ -180,6 +199,7 @@ fun CommentsScreen(
     var spoilerOn by remember(target) { mutableStateOf(false) }
     var posting by remember(target) { mutableStateOf(false) }
     var postError by remember(target) { mutableStateOf<String?>(null) }
+    var attachment by remember(target) { mutableStateOf<CommentImage?>(null) }
 
     Column(
         modifier = Modifier
@@ -328,13 +348,14 @@ fun CommentsScreen(
                 onClearReply = { replyTarget = null },
                 spoilerOn = spoilerOn,
                 onToggleSpoiler = { spoilerOn = !spoilerOn },
-                onPost = { text, spoiler ->
+                onPost = { text, spoiler, image ->
                     scope.launch {
                         posting = true
                         postError = null
                         try {
-                            repository.postComment(target, text, spoiler, replyTarget?.id)
+                            repository.postComment(target, text, spoiler, replyTarget?.id, image)
                             draft = ""
+                            attachment = null
                             replyTarget = null
                             spoilerOn = false
                             reloadTick++
@@ -349,6 +370,9 @@ fun CommentsScreen(
                 },
                 posting = posting,
                 postError = postError,
+                canAttach = target.sourceId == AccountStore.SOURCE_ASURA,
+                attachment = attachment,
+                onAttachment = { attachment = it },
             )
         }
     }
@@ -363,10 +387,35 @@ private fun CommentComposer(
     onClearReply: () -> Unit,
     spoilerOn: Boolean,
     onToggleSpoiler: () -> Unit,
-    onPost: (text: String, spoiler: Boolean) -> Unit,
+    onPost: (text: String, spoiler: Boolean, image: CommentImage?) -> Unit,
     posting: Boolean,
     postError: String?,
+    canAttach: Boolean,
+    attachment: CommentImage?,
+    onAttachment: (CommentImage?) -> Unit,
 ) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val scope = rememberCoroutineScope()
+    var attachError by remember { mutableStateOf<String?>(null) }
+    // A GIF or picture copied from the keyboard lands on the clipboard; offer it when it is there.
+    var clipboardUri by remember { mutableStateOf<Uri?>(null) }
+    LaunchedEffect(canAttach, attachment) {
+        clipboardUri = if (canAttach && attachment == null) clipboardImageUri(context) else null
+    }
+
+    suspend fun attachFrom(uri: Uri) {
+        readCommentImage(context, uri).fold(
+            onSuccess = { created ->
+                onAttachment(created)
+                attachError = null
+            },
+            onFailure = { attachError = it.message },
+        )
+    }
+
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) scope.launch { attachFrom(uri) }
+    }
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -391,6 +440,61 @@ private fun CommentComposer(
                 )
             }
             Spacer(Modifier.height(8.dp))
+        }
+        if (canAttach && attachment != null) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.padding(bottom = 8.dp),
+            ) {
+                AnimatedImageBytes(
+                    bytes = attachment.bytes,
+                    modifier = Modifier.size(72.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(8.dp)),
+                )
+                Spacer(Modifier.width(10.dp))
+                Text(
+                    text = attachment.fileName,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = palette.sub,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                Micro(
+                    text = "Remove",
+                    accent = true,
+                    color = palette.accent,
+                    modifier = Modifier
+                        .clickable { onAttachment(null) }
+                        .padding(6.dp)
+                        .semantics {
+                            contentDescription = "Remove attached image"
+                            role = Role.Button
+                        },
+                )
+            }
+        }
+        val offered = clipboardUri
+        if (canAttach && attachment == null && offered != null) {
+            Micro(
+                text = "Clipboard image found · Add",
+                accent = true,
+                color = palette.accent,
+                modifier = Modifier
+                    .clickable { scope.launch { attachFrom(offered) } }
+                    .padding(bottom = 8.dp, top = 2.dp)
+                    .semantics {
+                        contentDescription = "Add the image from the clipboard"
+                        role = Role.Button
+                    },
+            )
+        }
+        if (attachError != null) {
+            Text(
+                text = attachError!!,
+                style = MaterialTheme.typography.bodyMedium,
+                color = palette.accent,
+                modifier = Modifier.padding(bottom = 8.dp),
+            )
         }
         Row(verticalAlignment = Alignment.Bottom) {
             BasicTextField(
@@ -420,8 +524,8 @@ private fun CommentComposer(
             Box(
                 modifier = Modifier
                     .border(1.dp, palette.accent)
-                    .clickable(enabled = !posting && draft.isNotBlank()) {
-                        onPost(draft.trim(), spoilerOn)
+                    .clickable(enabled = !posting && (draft.isNotBlank() || attachment != null)) {
+                        onPost(draft.trim(), spoilerOn, attachment)
                     }
                     .padding(horizontal = 14.dp, vertical = 12.dp)
                     .semantics {
@@ -459,6 +563,21 @@ private fun CommentComposer(
                         role = Role.Checkbox
                     },
             )
+            if (canAttach) {
+                Spacer(Modifier.width(6.dp))
+                Micro(
+                    text = if (attachment != null) "Image · on" else "Image",
+                    accent = attachment != null,
+                    color = if (attachment != null) palette.accent else palette.sub,
+                    modifier = Modifier
+                        .clickable(enabled = !posting) { picker.launch("image/*") }
+                        .padding(6.dp)
+                        .semantics {
+                            contentDescription = "Attach an image or GIF"
+                            role = Role.Button
+                        },
+                )
+            }
             Spacer(Modifier.weight(1f))
             if (postError != null) {
                 Text(
@@ -470,6 +589,111 @@ private fun CommentComposer(
                     modifier = Modifier.weight(1f),
                 )
             }
+        }
+    }
+}
+
+/** Asura's comment-image cap, matching the site's own upload dialog. */
+private const val MAX_COMMENT_IMAGE_BYTES = 2 * 1024 * 1024
+
+private fun ByteArray.isGifBytes(): Boolean =
+    size >= 4 && this[0] == 'G'.code.toByte() && this[1] == 'I'.code.toByte() &&
+        this[2] == 'F'.code.toByte() && this[3] == '8'.code.toByte()
+
+/** The clipboard's image, when the keyboard (or anything else) last copied one there. */
+private fun clipboardImageUri(context: Context): Uri? {
+    val clipboard = context.getSystemService(ClipboardManager::class.java) ?: return null
+    val clip = clipboard.primaryClip ?: return null
+    for (i in 0 until clip.itemCount) {
+        val uri = clip.getItemAt(i).uri ?: continue
+        val type = runCatching { context.contentResolver.getType(uri) }.getOrNull()
+        if (type?.startsWith("image/") == true) return uri
+    }
+    return null
+}
+
+/** Reads a picked or copied image into a [CommentImage], enforcing the site's 2 MB cap. */
+private suspend fun readCommentImage(context: Context, uri: Uri): Result<CommentImage> =
+    withContext(Dispatchers.IO) {
+        runCatching {
+            val resolver = context.contentResolver
+            var name = "image"
+            resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+                if (cursor.moveToFirst()) cursor.getString(0)?.takeIf { it.isNotBlank() }?.let { name = it }
+            }
+            val mime = resolver.getType(uri)?.lowercase() ?: when (name.substringAfterLast('.', "").lowercase()) {
+                "gif" -> "image/gif"
+                "png" -> "image/png"
+                "webp" -> "image/webp"
+                else -> "image/jpeg"
+            }
+            if (!mime.startsWith("image/")) throw IllegalArgumentException("That isn't an image.")
+            val stream = resolver.openInputStream(uri)
+                ?: throw IllegalArgumentException("Couldn't read that image.")
+            val bytes = stream.use { input ->
+                val out = java.io.ByteArrayOutputStream()
+                val buffer = ByteArray(16 * 1024)
+                var total = 0
+                while (true) {
+                    val read = input.read(buffer)
+                    if (read < 0) break
+                    total += read
+                    if (total > MAX_COMMENT_IMAGE_BYTES) {
+                        throw IllegalArgumentException("Images are limited to 2 MB on Asura.")
+                    }
+                    out.write(buffer, 0, read)
+                }
+                out.toByteArray()
+            }
+            if (bytes.isEmpty()) throw IllegalArgumentException("That image came back empty.")
+            CommentImage(bytes, mime, name)
+        }
+    }
+
+/**
+ * An image that may be an animated GIF: GIF bytes animate (API 28+ `AnimatedImageDrawable`,
+ * looping), anything else is a still decoded to fit. Used for the composer's attachment
+ * preview and for media in the thread, so a GIF from the keyboard moves in both places.
+ */
+@Composable
+private fun AnimatedImageBytes(bytes: ByteArray, modifier: Modifier = Modifier) {
+    val image = remember(bytes) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && bytes.isGifBytes()) {
+            runCatching {
+                (ImageDecoder.decodeDrawable(ImageDecoder.createSource(bytes)) as? AnimatedImageDrawable)
+                    ?.apply {
+                        repeatCount = AnimatedImageDrawable.REPEAT_INFINITE
+                        start()
+                    }
+            }.getOrNull()
+        } else {
+            null
+        }
+    }
+    if (image != null) {
+        DisposableEffect(image) { onDispose { image.stop() } }
+        AndroidView(
+            factory = { context ->
+                ImageView(context).apply {
+                    scaleType = ImageView.ScaleType.FIT_CENTER
+                    setImageDrawable(image)
+                }
+            },
+            modifier = modifier,
+        )
+    } else {
+        var still by remember(bytes) { mutableStateOf<ImageBitmap?>(null) }
+        LaunchedEffect(bytes) {
+            still = withContext(Dispatchers.IO) { decodeSampled(bytes, 720, guardHuge = false) }
+                ?.asImageBitmap()
+        }
+        still?.let { bitmap ->
+            Image(
+                bitmap = bitmap,
+                contentDescription = null,
+                contentScale = ContentScale.FillWidth,
+                modifier = modifier,
+            )
         }
     }
 }
@@ -562,12 +786,20 @@ private fun CommentRow(
                     color = palette.ink,
                 )
             }
-            entry.mediaUrls.firstOrNull()?.let { url ->
-                val media = rememberCover(url)
-                if (media != null) {
+            entry.mediaUrls.forEach { url ->
+                val gifBytes = rememberCoverBytes(url)
+                val still = rememberCover(url)
+                val bytes = gifBytes
+                if (bytes != null && bytes.isGifBytes()) {
+                    Spacer(Modifier.height(8.dp))
+                    AnimatedImageBytes(
+                        bytes = bytes,
+                        modifier = Modifier.fillMaxWidth().heightIn(max = 180.dp),
+                    )
+                } else if (still != null) {
                     Spacer(Modifier.height(8.dp))
                     Image(
-                        bitmap = media,
+                        bitmap = still,
                         contentDescription = null,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier

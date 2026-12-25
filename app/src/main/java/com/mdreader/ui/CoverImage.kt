@@ -71,26 +71,28 @@ internal object CoverCache {
 
     private val writesSincePrune = java.util.concurrent.atomic.AtomicInteger(0)
 
-    /** One load per URL at a time: lead card, detail header and grid cells share one flight. */
-    private val flights = java.util.concurrent.ConcurrentHashMap<String, kotlinx.coroutines.CompletableDeferred<ImageBitmap?>>()
+    /** One fetch per URL at a time: lead card, detail header and grid cells share one flight. */
+    private val flights = java.util.concurrent.ConcurrentHashMap<String, kotlinx.coroutines.CompletableDeferred<ByteArray?>>()
 
-    suspend fun load(context: Context, url: String): ImageBitmap? {
-        memory.get(url)?.let { return it }
-        val mine = kotlinx.coroutines.CompletableDeferred<ImageBitmap?>()
+    /**
+     * The cover's raw bytes (disk first, then the source), shared by [load] and by callers that
+     * need the file itself — an animated GIF decodes from bytes, not a still bitmap.
+     */
+    suspend fun bytes(context: Context, url: String): ByteArray? {
+        val cached = file(context, url)
+        runCatching { cached.readBytes() }.getOrNull()?.let { return it }
+        val mine = kotlinx.coroutines.CompletableDeferred<ByteArray?>()
         flights.putIfAbsent(url, mine)?.let { return it.await() }
         try {
             val result = withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) {
-                val cached = file(context, url)
-                val bytes = runCatching { cached.readBytes() }.getOrNull()
-                    ?: (FreeWebNovelClient.loadCover(url) ?: comicCoverBytes(url))?.also { fetched ->
-                        runCatching {
-                            cached.writeBytes(fetched)
-                            if (writesSincePrune.incrementAndGet() % 24 == 0) {
-                                pruneDir(cached.parentFile!!, DISK_MAX_BYTES)
-                            }
+                (FreeWebNovelClient.loadCover(url) ?: comicCoverBytes(url))?.also { fetched ->
+                    runCatching {
+                        cached.writeBytes(fetched)
+                        if (writesSincePrune.incrementAndGet() % 24 == 0) {
+                            pruneDir(cached.parentFile!!, DISK_MAX_BYTES)
                         }
                     }
-                bytes?.let(::decode)?.asImageBitmap()?.also { memory.put(url, it) }
+                }
             }
             flights.remove(url, mine)
             mine.complete(result)
@@ -100,6 +102,15 @@ internal object CoverCache {
             mine.completeExceptionally(e)
             throw e
         }
+    }
+
+    suspend fun load(context: Context, url: String): ImageBitmap? {
+        memory.get(url)?.let { return it }
+        val decoded = bytes(context, url)?.let { raw ->
+            withContext(Dispatchers.IO) { decode(raw) }
+        }?.asImageBitmap()
+        decoded?.let { memory.put(url, it) }
+        return decoded
     }
 
     /** Drops a removed novel's cover from memory and disk. */
@@ -119,6 +130,17 @@ fun rememberCover(url: String?): ImageBitmap? {
         image = if (url.isNullOrEmpty()) null else CoverCache.load(context, url)
     }
     return image
+}
+
+/** A cover's raw bytes, or null while they load — for callers that animate (comment GIFs). */
+@Composable
+fun rememberCoverBytes(url: String?): ByteArray? {
+    val context = LocalContext.current.applicationContext
+    var bytes by remember(url) { mutableStateOf<ByteArray?>(null) }
+    LaunchedEffect(url) {
+        bytes = if (url.isNullOrEmpty()) null else CoverCache.bytes(context, url)
+    }
+    return bytes
 }
 
 private fun DrawScope.drawCropped(

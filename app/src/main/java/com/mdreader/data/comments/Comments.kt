@@ -12,8 +12,10 @@ import com.mdreader.data.comics.ComicMemo
 import com.mdreader.data.comics.ComicOkHttp
 import com.mdreader.data.online.FreeWebNovelClient
 import okhttp3.FormBody
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.URLEncoder
@@ -35,6 +37,15 @@ data class CommentEntry(
 )
 
 data class CommentPage(val entries: List<CommentEntry>, val hasNext: Boolean)
+
+/**
+ * An image or GIF picked for a comment (photo picker or clipboard). Carries its bytes because
+ * it has no URL until the source's upload endpoint gives it one; [isGif] follows the bytes'
+ * own type, which is how the keyboard GIF panels hand them over.
+ */
+class CommentImage(val bytes: ByteArray, val mimeType: String, val fileName: String) {
+    val isGif: Boolean get() = mimeType == "image/gif" || fileName.endsWith(".gif", ignoreCase = true)
+}
 
 /** What a comment thread hangs off: a series (or novel), or one chapter of it. */
 enum class CommentKind(val segment: String) {
@@ -83,6 +94,7 @@ object AsuraComments {
         token: String,
         text: String,
         replyToId: String? = null,
+        imageUrl: String? = null,
     ): CommentEntry? {
         val segment = kind.segment
         val url = if (replyToId != null) "$API/comments/$replyToId/replies"
@@ -91,13 +103,59 @@ object AsuraComments {
             "POST",
             url,
             headers = authHeaders(token),
-            body = JSONObject().put("content", text).toString(),
+            body = postBody(text, replyToId, imageUrl),
         )
         if (code !in 200..299) {
             throw CommentsException(serverError(body) ?: "Couldn't post that comment ($code).", code)
         }
         val data = JSONObject(body).opt("data") ?: return null
         return (data as? JSONObject)?.let { entryOf(it) }
+    }
+
+    /** The comment payload, mirroring the site's own composer: an uploaded image rides as both. */
+    internal fun postBody(text: String, replyToId: String?, imageUrl: String?): String =
+        JSONObject()
+            .put("content", text)
+            .apply { replyToId?.let { put("parent_id", it) } }
+            .apply {
+                if (!imageUrl.isNullOrEmpty()) {
+                    put("media_urls", JSONArray().put(imageUrl))
+                    put("image_url", imageUrl)
+                }
+            }
+            .toString()
+
+    /** The multipart body for the comment image upload: one `image` part, as the site sends it. */
+    internal fun uploadBody(image: CommentImage): okhttp3.RequestBody {
+        val safeName = image.fileName.substringAfterLast('/').ifBlank { "comment-image" }
+        return okhttp3.MultipartBody.Builder()
+            .setType(okhttp3.MultipartBody.FORM)
+            .addFormDataPart(
+                "image", safeName,
+                image.bytes.toRequestBody(image.mimeType.toMediaType()),
+            )
+            .build()
+    }
+
+    /**
+     * Uploads one comment image (JPEG/PNG/GIF/WebP, 2 MB as the site caps it) and returns the
+     * URL it was stored at. Uploading needs Asura+ Basic or higher on the site; the server's
+     * own refusal is what the caller sees.
+     */
+    suspend fun uploadImage(token: String, image: CommentImage): String {
+        val (code, body) = ComicOkHttp.postMultipart(
+            "$API/comments/upload-image",
+            uploadBody(image),
+            headers = authHeaders(token),
+        )
+        if (code !in 200..299) {
+            throw CommentsException(serverError(body) ?: "Couldn't upload that image ($code).", code)
+        }
+        val root = runCatching { JSONObject(body) }.getOrNull()
+        val data = (root?.opt("data") as? JSONObject) ?: root
+        val url = data?.optString("url").orEmpty()
+        if (url.isEmpty()) throw CommentsException("The upload came back without an image address.")
+        return url
     }
 
     suspend fun login(email: String, password: String): SourceAccount {
@@ -472,6 +530,7 @@ class CommentsRepository(private val context: Context) {
         text: String,
         spoiler: Boolean,
         replyToId: String? = null,
+        image: CommentImage? = null,
     ) {
         val account = account(target.sourceId)
             ?: throw CommentsException("Log in to comment.")
@@ -479,14 +538,20 @@ class CommentsRepository(private val context: Context) {
             AccountStore.SOURCE_ASURA -> {
                 val id = resolveAsuraId(target)
                 withAsuraRetry(account) { token ->
-                    AsuraComments.post(target.kind, id, token.orEmpty(), text, replyToId)
+                    val imageUrl = image?.let { AsuraComments.uploadImage(token.orEmpty(), it) }
+                    AsuraComments.post(target.kind, id, token.orEmpty(), text, replyToId, imageUrl)
                 }
             }
 
-            AccountStore.SOURCE_BATCAVE ->
+            AccountStore.SOURCE_BATCAVE -> {
+                if (image != null) throw CommentsException("Image comments aren't available on BatCave yet.")
                 BatCaveComments.post(target.seriesPath, account, text, spoiler, replyToId)
+            }
 
             AccountStore.SOURCE_FWN -> {
+                if (image != null) {
+                    throw CommentsException("Image comments aren't available on Free Web Novel yet.")
+                }
                 val (articleId, chapterId) = resolveFwnIds(target)
                 FwnComments.post(articleId, chapterId, text, spoiler, replyToId)
             }

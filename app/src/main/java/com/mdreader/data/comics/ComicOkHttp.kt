@@ -84,8 +84,25 @@ internal object ComicOkHttp {
         headers: Map<String, String> = emptyMap(),
         body: String? = null,
         contentType: String = "application/json",
+    ): Pair<Int, String> = callWithBody(
+        method, url, headers,
+        body?.toRequestBody(contentType.toMediaType()),
+    )
+
+    /** A multipart POST (comment image uploads), through the same pipeline and cookie jar. */
+    suspend fun postMultipart(
+        url: String,
+        body: okhttp3.RequestBody,
+        headers: Map<String, String> = emptyMap(),
+    ): Pair<Int, String> = callWithBody("POST", url, headers, body)
+
+    private suspend fun callWithBody(
+        method: String,
+        url: String,
+        headers: Map<String, String>,
+        requestBody: okhttp3.RequestBody?,
     ): Pair<Int, String> = withContext(Dispatchers.IO) {
-        val request = buildRequest(method, url, headers, body, contentType)
+        val request = buildRequest(method, url, headers, requestBody)
         try {
             client.newCall(request).execute().use { response ->
                 if (response.header("cf-mitigated")?.equals("challenge", true) == true) {
@@ -165,8 +182,7 @@ internal object ComicOkHttp {
         method: String,
         url: String,
         headers: Map<String, String>,
-        body: String?,
-        mediaType: String,
+        requestBody: okhttp3.RequestBody?,
     ): Request {
         val builder = baseRequest(url, headers)
         return if (method == "POST") {
@@ -176,7 +192,7 @@ internal object ComicOkHttp {
                 .header("Sec-Fetch-Dest", "empty")
                 .header("Sec-Fetch-Mode", "cors")
                 .header("Sec-Fetch-Site", "same-origin")
-                .post(body.orEmpty().toRequestBody(mediaType.toMediaType()))
+                .post(requestBody ?: "".toRequestBody("application/json".toMediaType()))
                 .build()
         } else {
             builder
@@ -202,7 +218,7 @@ internal object ComicOkHttp {
         body: String?,
         mediaType: String,
     ): String = withContext(Dispatchers.IO) {
-        val request = buildRequest(method, url, headers, body, mediaType)
+        val request = buildRequest(method, url, headers, body?.toRequestBody(mediaType.toMediaType()))
         try {
             client.newCall(request).execute().use { response ->
                 val text = response.body?.byteStream()?.use { stream ->
