@@ -38,6 +38,10 @@ way and cache into an on-device vault.
 - **Zero friction.** Natural sorting (Chapter 2 before Chapter 10),
   instant jump-to-chapter, and a reading position that remembers exactly
   where you left off — per tab, per novel.
+- **Comments with media.** Attach images and GIFs to Asura comments —
+  from the photo picker or straight off your keyboard's clipboard —
+  preview them animated in the composer, and they'll post with your
+  comment. GIFs animate in the thread, too.
 
 ### For Comic Lovers
 
@@ -46,10 +50,11 @@ A dedicated "Kuro" (black) stage designed for immersive reading.
 - **Zoom mode.** A first-class reading experience with native-resolution
   decoding. Pinch to 6×, pan across wide panels, swipe through pages with
   zero lag. Save the panel you're looking at as a crop to Downloads.
-- **Mihon-grade speed.** Pages preload the Mihon way: in reading order,
-  one at a time, each reserving its true height before it decodes — so
-  loading never shoves your place around. A pooled HTTP/2 pipeline sits
-  underneath. Pages are ready before you reach them.
+- **Mihon-grade speed.** Pages preload the Mihon way: rolling chunks in
+  reading order (3→5 at a time), streaming straight into a TTL disk cache
+  adapted from Mihon's own, each page reserving its true height before it
+  decodes — so loading never shoves your place around, and a page that
+  fails shows a tappable retry instead of spinning forever.
 - **Cloudflare-proof.** Built-in session handling that clears challenges
   the honest way, ensuring your favorite sources actually load.
 - **Own your art.** Export entire chapters as plain `.webp` files to any
@@ -103,7 +108,7 @@ page.
 - Minified release build (~1.5 MB).
 
 ```bash
-adb install -r md-reader-v2.1.1.apk
+adb install -r md-reader-v2.1.2.apk
 ```
 
 ### Building from Source
