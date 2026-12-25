@@ -103,7 +103,7 @@ page.
 - Minified release build (~1.5 MB).
 
 ```bash
-adb install -r md-reader-v2.1.apk
+adb install -r md-reader-v2.1.1.apk
 ```
 
 ### Building from Source
