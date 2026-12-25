@@ -36,6 +36,20 @@ internal fun decodeSampled(bytes: ByteArray, maxWidth: Int, guardHuge: Boolean):
     BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample })
 }.getOrNull()
 
+/**
+ * A page's height over its width, for reserving its true space before the decode lands:
+ * the strip's placeholder is this tall, so a page arriving never moves the pages around it.
+ */
+internal fun aspectRatioOf(width: Int, height: Int): Float? =
+    if (width > 0 && height > 0) height.toFloat() / width else null
+
+/** Height-over-width from a bounds-only decode: the header is read, no pixels are decoded. */
+private fun boundsAspect(bytes: ByteArray): Float? = runCatching {
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+    aspectRatioOf(bounds.outWidth, bounds.outHeight)
+}.getOrNull()
+
 /** Keeps [dir] under [maxBytes], oldest files first, down to three quarters of the budget. */
 internal fun pruneDir(dir: File, maxBytes: Long) {
     val files = dir.listFiles() ?: return
@@ -140,13 +154,17 @@ internal object ComicCache {
     /**
      * One page or cover, decoded at no more than [maxWidth] pixels wide. Disk first (a day), then
      * the source; concurrent callers share one flight, a failed decode or download returns null so
-     * the reader can show a placeholder.
+     * the reader can show a placeholder. [onAspect] fires with the page's height over its width
+     * once its bytes are in hand — before the decode — so the caller can reserve the page's true
+     * height while pixels are still coming; a caller that joins another's flight instead reads
+     * the ratio off the returned bitmap.
      */
     suspend fun bitmap(
         context: Context,
         source: ComicSource,
         url: String,
         maxWidth: Int,
+        onAspect: ((Float) -> Unit)? = null,
     ): ImageBitmap? {
         val cacheKey = "$url@$maxWidth"
         memory.get(cacheKey)?.let { return it }
@@ -171,6 +189,7 @@ internal object ComicCache {
                         }
                     }
                 }
+                bytes?.let { boundsAspect(it) }?.let { onAspect?.invoke(it) }
                 bytes?.let { decode(it, maxWidth) }?.asImageBitmap()?.also { memory.put(cacheKey, it) }
             }
             bitmapFlights.remove(cacheKey)
@@ -180,6 +199,24 @@ internal object ComicCache {
             bitmapFlights.remove(cacheKey)
             mine.completeExceptionally(e)
             throw e
+        }
+    }
+
+    /**
+     * The reserved height ratio of a page whose bytes are already on disk (bounds only, no
+     * network, no decode); null while the page has never been downloaded. Lets a page that is
+     * about to be decoded take its true height from its first frame.
+     */
+    suspend fun cachedAspectRatio(context: Context, url: String): Float? = withContext(Dispatchers.IO) {
+        val file = File(root(context, "images"), key(url))
+        if (!file.isFile || System.currentTimeMillis() - file.lastModified() >= IMAGE_TTL_MS) {
+            null
+        } else {
+            runCatching {
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeFile(file.path, bounds)
+                aspectRatioOf(bounds.outWidth, bounds.outHeight)
+            }.getOrNull()
         }
     }
 

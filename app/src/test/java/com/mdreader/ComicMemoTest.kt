@@ -1,11 +1,13 @@
 package com.mdreader
 
 import com.mdreader.data.comics.ComicMemo
+import com.mdreader.data.comics.aspectRatioOf
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Test
 
 /**
@@ -55,6 +57,15 @@ class ComicMemoTest {
 
         assertEquals("a", a)
         assertEquals("b", b)
+    }
+
+    @Test
+    fun `aspect ratio is height over width and rejects empty dimensions`() {
+        assertEquals(2f, aspectRatioOf(100, 200)!!, 0.001f)
+        assertEquals(0.5f, aspectRatioOf(200, 100)!!, 0.001f)
+        assertNull(aspectRatioOf(0, 100))
+        assertNull(aspectRatioOf(100, 0))
+        assertNull(aspectRatioOf(-1, -1))
     }
 
     /** A fetch slow enough for all five concurrent callers to reach the same flight. */

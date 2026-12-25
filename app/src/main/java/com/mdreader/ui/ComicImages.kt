@@ -2,6 +2,8 @@ package com.mdreader.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
@@ -24,12 +26,15 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.input.pointer.pointerInput
 import com.mdreader.data.comics.ComicCache
 import com.mdreader.data.comics.ComicSource
+import com.mdreader.data.comics.aspectRatioOf
 
 /**
- * One page of a webtoon: full width, its own height, a quiet placeholder while it downloads.
- * Compose measures the image once decoded, so the strip grows as pages arrive. A tap toggles
- * the reader's chrome; a double-tap hands the page to the zoom overlay, where panels read at
- * full size.
+ * One page of a webtoon: full width, its own height from the first frame. Mihon's page view
+ * reserves the image's aspect ratio (bounds are known long before pixels decode), so a page
+ * finishing its download or decode never grows the strip under the reader's eyes — only the
+ * brief window before its bytes arrive uses the plain placeholder height, and the reader's
+ * sequential preload means that window has usually closed before the page scrolls into view.
+ * A tap toggles the reader's chrome; a double-tap hands the page to the zoom overlay.
  */
 @Composable
 fun ComicPage(
@@ -41,13 +46,20 @@ fun ComicPage(
 ) {
     val context = LocalContext.current.applicationContext
     var image by remember(url) { mutableStateOf<ImageBitmap?>(null) }
+    // Height over width, once known; the box keeps exactly this ratio in both states below.
+    var aspect by remember(url) { mutableStateOf<Float?>(null) }
     LaunchedEffect(url) {
-        image = ComicCache.bitmap(context, source, url, maxWidth = 1440)
+        aspect = ComicCache.cachedAspectRatio(context, url)
+        val loaded = ComicCache.bitmap(context, source, url, maxWidth = 1440) { ratio -> aspect = ratio }
+        image = loaded
+        // Joining another caller's flight skips the callback; the bitmap carries the ratio.
+        if (aspect == null) loaded?.let { aspect = aspectRatioOf(it.width, it.height) }
     }
+    val ratio = aspect
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .then(if (image == null) Modifier.height(280.dp) else Modifier)
+            .then(if (ratio != null) Modifier.aspectRatio(1f / ratio) else Modifier.height(280.dp))
             .pointerInput(url) {
                 detectTapGestures(
                     onTap = { onTap() },
@@ -68,7 +80,7 @@ fun ComicPage(
             Image(
                 bitmap = bitmap,
                 contentDescription = null,
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxSize(),
                 contentScale = ContentScale.FillWidth,
                 // The strip decodes wider than the screen; the shrink to fit reads clean.
                 filterQuality = FilterQuality.High,

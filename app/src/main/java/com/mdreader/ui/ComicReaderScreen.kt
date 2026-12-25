@@ -91,8 +91,9 @@ import com.mdreader.data.remapTo
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
-import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -171,8 +172,8 @@ fun ComicReaderScreen(
             )
         }
     }
-    // How far the background sweep has prefetched, in strip-global page ordinals.
-    var sweptTo by remember(project.id) { mutableIntStateOf(0) }
+    // The sequential preload walk's handle: one job, walking pages in reading order.
+    var preloadJob by remember(project.id) { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
 
@@ -194,7 +195,6 @@ fun ComicReaderScreen(
         try {
             val urls = withContext(Dispatchers.IO) { ComicCache.pages(context, source, chapter.uri) }
             window = listOf(LoadedChapter(ci, urls))
-            sweptTo = 0
             appendFailed = false
             prependFailed = false
             val page = pi.coerceIn(0, urls.lastIndex.coerceAtLeast(0))
@@ -256,33 +256,24 @@ fun ComicReaderScreen(
         }
     }
 
-    // Warm a window ahead of the screen, in parallel, across chapter boundaries alike. Behind
-    // the window, a slower background sweep keeps reading free of placeholders; it runs in the
-    // reader's own scope, so scrolling past it never cancels a download mid-flight.
+    // Preload in reading order, one page at a time — Mihon's way: the first pages from wherever
+    // you stand load first, then the rest succeed them in succession, never a parallel burst for
+    // the whole chapter. Cached pages pass instantly, so retargeting the walk on each page turn
+    // just re-walks the warm region. A page flung into view still loads at once through its own
+    // ComicPage effect, and ComicCache shares one flight per URL, so at most that one download
+    // ever overlaps the walk. The walk lives in the reader's scope: an effect restart retargets
+    // it, and the flights themselves are NonCancellable, so cancelling a step never strands the
+    // page that joined it.
     LaunchedEffect(window, progressEntry) {
         if (window.isEmpty()) return@LaunchedEffect
         val flat = window.flatMap { it.urls }
         val ordinal = ordinalOf(window, progressEntry)
         if (ordinal < 0 || flat.isEmpty()) return@LaunchedEffect
-        coroutineScope {
-            (ordinal + 1..minOf(ordinal + 8, flat.lastIndex)).forEach { i ->
-                launch { ComicCache.bitmap(context, source, flat[i], 1440) }
-            }
-        }
-        val sweepEnd = minOf(ordinal + 24, flat.lastIndex)
-        if (sweepEnd > sweptTo) {
-            val from = sweptTo
-            sweptTo = sweepEnd
-            scope.launch {
-                (from..sweepEnd).chunked(4).forEach { chunk ->
-                    coroutineScope {
-                        chunk.forEach { i ->
-                            flat.getOrNull(i)?.let { url ->
-                                launch { ComicCache.bitmap(context, source, url, 1440) }
-                            }
-                        }
-                    }
-                }
+        preloadJob?.cancel()
+        preloadJob = scope.launch {
+            for (i in ordinal..flat.lastIndex) {
+                currentCoroutineContext().ensureActive()
+                ComicCache.bitmap(context, source, flat[i], 1440)
             }
         }
     }

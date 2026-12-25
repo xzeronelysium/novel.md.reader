@@ -46,8 +46,10 @@ A dedicated "Kuro" (black) stage designed for immersive reading.
 - **Zoom mode.** A first-class reading experience with native-resolution
   decoding. Pinch to 6×, pan across wide panels, swipe through pages with
   zero lag. Save the panel you're looking at as a crop to Downloads.
-- **Mihon-grade speed.** Parallel loading, aggressive prefetching, and a
-  pooled HTTP/2 pipeline. Pages appear before you even reach them.
+- **Mihon-grade speed.** Pages preload the Mihon way: in reading order,
+  one at a time, each reserving its true height before it decodes — so
+  loading never shoves your place around. A pooled HTTP/2 pipeline sits
+  underneath. Pages are ready before you reach them.
 - **Cloudflare-proof.** Built-in session handling that clears challenges
   the honest way, ensuring your favorite sources actually load.
 - **Own your art.** Export entire chapters as plain `.webp` files to any
