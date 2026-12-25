@@ -39,6 +39,7 @@ import com.mdreader.data.downloadChapters
 import com.mdreader.data.planDownload
 import com.mdreader.data.ImportException
 import com.mdreader.data.LibraryStore
+import com.mdreader.data.RewriteStore
 import com.mdreader.data.Project
 import com.mdreader.data.Progress
 import com.mdreader.data.ReadingHistory
@@ -335,6 +336,7 @@ fun MDReaderApp() {
         withContext(Dispatchers.IO) {
             store.remove(project.id)
             vault.deleteAll(project)
+            RewriteStore.of(context.applicationContext).deleteAll(project)
             CoverCache.evict(context.applicationContext, project.coverUrl)
         }
         vaultTick++
