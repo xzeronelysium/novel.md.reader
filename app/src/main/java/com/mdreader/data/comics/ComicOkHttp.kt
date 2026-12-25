@@ -128,6 +128,35 @@ internal object ComicOkHttp {
     }
 
     /**
+     * One image as a stream, for streaming straight to the disk cache instead of holding it in
+     * the heap; null on any failure. Closing the stream closes the response.
+     */
+    suspend fun openImage(url: String, headers: Map<String, String> = emptyMap()): java.io.InputStream? =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val request = baseRequest(url, headers)
+                    .header("Sec-Fetch-Dest", "image")
+                    .header("Sec-Fetch-Mode", "no-cors")
+                    .header("Sec-Fetch-Site", "same-origin")
+                    .get()
+                    .build()
+                val response = client.newCall(request).execute()
+                val body = response.body
+                if (!response.isSuccessful || body == null) {
+                    response.close()
+                    null
+                } else {
+                    object : java.io.FilterInputStream(body.byteStream()) {
+                        override fun close() {
+                            runCatching { super.close() }
+                            response.close()
+                        }
+                    }
+                }
+            }.getOrNull()
+        }
+
+    /**
      * One image, inline or remote. BatCave serves some covers as `data:image/...;base64,...`
      * URLs; those decode in place, and anything that is not https answers null instead of
      * throwing — a bad cover URL must never take the reader down with it.

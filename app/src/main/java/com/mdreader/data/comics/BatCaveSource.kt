@@ -118,6 +118,9 @@ object BatCaveSource : ComicSource {
 
     override suspend fun imageBytes(url: String): ByteArray? =
         ComicOkHttp.bytes(url, imageHeaders(url))
+
+    override suspend fun openImage(url: String): java.io.InputStream? =
+        ComicOkHttp.openImage(url, imageHeaders(url))
 }
 
 /** The application context, set once from MainActivity so a data object can build a WebView. */

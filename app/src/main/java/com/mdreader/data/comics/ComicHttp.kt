@@ -46,6 +46,35 @@ internal object ComicHttp {
     private const val TIMEOUT_MS = 20_000
     private const val MAX_BYTES = 8_000_000
 
+    /**
+     * One image as a stream over plain HTTPS, gzip-aware; null on any failure. Closing the
+     * stream disconnects, so the caller streams it to disk instead of holding the image in
+     * the heap (Mihon's putImage does the same).
+     */
+    suspend fun openImage(url: String, headers: Map<String, String> = emptyMap()): InputStream? =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val connection = open(url, headers)
+                if (connection.responseCode !in 200..299) {
+                    connection.disconnect()
+                    null
+                } else {
+                    val raw = connection.inputStream
+                    val stream = if (connection.contentEncoding?.contains("gzip", ignoreCase = true) == true) {
+                        GZIPInputStream(raw)
+                    } else {
+                        raw
+                    }
+                    object : java.io.FilterInputStream(stream) {
+                        override fun close() {
+                            runCatching { super.close() }
+                            connection.disconnect()
+                        }
+                    }
+                }
+            }.getOrNull()
+        }
+
     /** One image over plain HTTPS, gzip-aware and size-capped; null on any failure. */
     suspend fun bytes(url: String, headers: Map<String, String> = emptyMap()): ByteArray? =
         withContext(Dispatchers.IO) {

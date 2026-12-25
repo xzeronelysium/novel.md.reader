@@ -30,6 +30,12 @@ interface ComicSource {
 
     /** Image bytes; sources behind a challenge override this to use their own HTTP stack. */
     suspend fun imageBytes(url: String): ByteArray? = ComicHttp.bytes(url, imageHeaders(url))
+
+    /**
+     * One image as a stream (closed by the caller), for streaming downloads to disk.
+     * Sources behind a challenge override this to use their own HTTP stack.
+     */
+    suspend fun openImage(url: String): java.io.InputStream? = ComicHttp.openImage(url, imageHeaders(url))
 }
 
 data class ComicHit(

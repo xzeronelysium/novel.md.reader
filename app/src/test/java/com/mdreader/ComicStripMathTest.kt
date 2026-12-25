@@ -5,6 +5,7 @@ import com.mdreader.data.Chapter
 import com.mdreader.data.Progress
 import com.mdreader.ui.LoadedChapter
 import com.mdreader.ui.NovelLoadedChapter
+import com.mdreader.ui.rollingChunked
 import com.mdreader.ui.savedPlacesOf
 import com.mdreader.ui.NOVEL_STRIP_LOOKAHEAD
 import com.mdreader.ui.novelNearStripEnd
@@ -129,6 +130,24 @@ class ComicStripMathTest {
         // Nothing written into the other tab: it has no place to restore.
         val untouched = Progress(chapterIndex = 0, scrollIndex = 3)
         assertEquals(untouched to null, savedPlacesOf(untouched, chapters))
+    }
+
+    @Test
+    fun `rolling chunks widen from the start size to the steady size`() {
+        val items = (0..11).toList()
+        // Mihon's 3-to-5: a small first chunk, then the steady size.
+        assertEquals(
+            listOf(listOf(0, 1, 2), listOf(3, 4, 5, 6), listOf(7, 8, 9, 10, 11)),
+            rollingChunked(items, chunkStartSize = 3, chunkEndSize = 5),
+        )
+        // A start size of 1 widens by one each chunk: the first page goes alone.
+        assertEquals(
+            listOf(listOf(0), listOf(1, 2)),
+            rollingChunked(listOf(0, 1, 2), chunkStartSize = 1, chunkEndSize = 5),
+        )
+        // Short lists are one chunk; empty stays empty.
+        assertEquals(listOf(listOf(1, 2)), rollingChunked(listOf(1, 2), 3, 5))
+        assertEquals(emptyList<List<Int>>(), rollingChunked(emptyList<Int>(), 3, 5))
     }
 
     @Test

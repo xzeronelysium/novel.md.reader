@@ -91,10 +91,10 @@ import com.mdreader.data.remapTo
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
-import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -172,8 +172,20 @@ fun ComicReaderScreen(
             )
         }
     }
-    // The sequential preload walk's handle: one job, walking pages in reading order.
-    var preloadJob by remember(project.id) { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    // The preload planner's handles (Mihon's HttpPageLoader, adapted to the strip): chunk
+    // chains and per-page download jobs keyed by URL, so a prepend shifting ordinals never
+    // retargets a running download at the wrong page.
+    val loaderScope = remember(project.id) {
+        kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + Dispatchers.IO)
+    }
+    val downloadJobs = remember(project.id) { java.util.concurrent.ConcurrentHashMap<String, kotlinx.coroutines.Job>() }
+    var chunkJob by remember(project.id) { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    DisposableEffect(project.id) {
+        onDispose {
+            loaderScope.cancel()
+            downloadJobs.clear()
+        }
+    }
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
 
@@ -256,26 +268,66 @@ fun ComicReaderScreen(
         }
     }
 
-    // Preload in reading order, one page at a time — Mihon's way: the first pages from wherever
-    // you stand load first, then the rest succeed them in succession, never a parallel burst for
-    // the whole chapter. Cached pages pass instantly, so retargeting the walk on each page turn
-    // just re-walks the warm region. A page flung into view still loads at once through its own
-    // ComicPage effect, and ComicCache shares one flight per URL, so at most that one download
-    // ever overlaps the walk. The walk lives in the reader's scope: an effect restart retargets
-    // it, and the flights themselves are NonCancellable, so cancelling a step never strands the
-    // page that joined it.
+    // Start loading [url] unless a load is already in flight for it. Claiming the slot and
+    // starting the job is atomic (Mihon's launchLoadOnce): two chunk chains never launch the
+    // same page twice, and a page another chain is loading still counts towards this chunk, so
+    // the chunk size keeps bounding how many downloads run at once. A failure is silent here —
+    // the page's own effect surfaces the error and its tap retries with a forced refetch.
+    fun launchLoadOnce(url: String): kotlinx.coroutines.Job? {
+        downloadJobs[url]?.takeIf { it.isActive }?.let { return it }
+        val job = loaderScope.launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
+            try {
+                ComicCache.bitmap(context, source, url, 1440)
+            } catch (e: CancellationException) {
+                // Retargeted away mid-download: not an error, the page re-queues next pass.
+                throw e
+            } catch (e: Exception) {
+                // Silent here; ComicPage shows the error and owns the retry.
+            }
+        }
+        val running = downloadJobs.putIfAbsent(url, job)
+        if (running != null) {
+            job.cancel()
+            return running
+        }
+        job.invokeOnCompletion { downloadJobs.remove(url, job) }
+        job.start()
+        return job
+    }
+
+    /**
+     * Mihon's rolling-chunk preload, over the whole loaded window: the current page first, its
+     * neighbours next, then the rest forward (rolling chunk sizes 3→5, so a chapter opens with
+     * its first pages in flight and the remainder streams after them in bounded succession —
+     * never the whole chapter at once), then backwards. Retargeting cancels the previous chain
+     * and every download beyond the first two chunks; everything else keeps its flight.
+     */
+    fun loadByRollingChunked(flat: List<String>, index: Int) {
+        val order = buildList {
+            flat.getOrNull(index)?.let(::add)
+            flat.getOrNull(index - 1)?.let(::add)
+            flat.getOrNull(index + 1)?.let(::add)
+            if (index < flat.lastIndex - 1) addAll(flat.subList(index + 2, flat.size))
+            if (index > 1) addAll(flat.subList(0, index - 1).reversed())
+        }
+        val chunks = rollingChunked(order, chunkStartSize = 3, chunkEndSize = 5)
+        val keepLoading = chunks.take(2).flatten().toSet()
+        downloadJobs.keys.filter { it !in keepLoading }
+            .forEach { downloadJobs.remove(it)?.cancel() }
+        chunkJob?.cancel()
+        chunkJob = loaderScope.launch {
+            for (chunk in chunks) {
+                chunk.mapNotNull { launchLoadOnce(it) }.joinAll()
+            }
+        }
+    }
+
     LaunchedEffect(window, progressEntry) {
         if (window.isEmpty()) return@LaunchedEffect
         val flat = window.flatMap { it.urls }
         val ordinal = ordinalOf(window, progressEntry)
         if (ordinal < 0 || flat.isEmpty()) return@LaunchedEffect
-        preloadJob?.cancel()
-        preloadJob = scope.launch {
-            for (i in ordinal..flat.lastIndex) {
-                currentCoroutineContext().ensureActive()
-                ComicCache.bitmap(context, source, flat[i], 1440)
-            }
-        }
+        loadByRollingChunked(flat, ordinal)
     }
 
     /** Appends the next chapter to the strip, so scrolling flows straight into it. */
@@ -1200,9 +1252,19 @@ private fun ZoomableComicPage(
     val context = LocalContext.current.applicationContext
     val scope = rememberCoroutineScope()
     var image by remember(url) { mutableStateOf<ImageBitmap?>(null) }
-    LaunchedEffect(url) {
-        // The whole point of the zoom view: true source pixels, every panel at its best.
-        image = ComicCache.bitmap(context, source, url, maxWidth = ComicCache.NATIVE_WIDTH)
+    var loadError by remember(url) { mutableStateOf(false) }
+    var attempt by remember(url) { mutableIntStateOf(0) }
+    LaunchedEffect(url, attempt) {
+        loadError = false
+        image = try {
+            // The whole point of the zoom view: true source pixels, every panel at its best.
+            ComicCache.bitmap(context, source, url, maxWidth = ComicCache.NATIVE_WIDTH, force = attempt > 0)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            loadError = true
+            null
+        }
     }
     var scale by remember(url) { mutableFloatStateOf(1f) }
     var offset by remember(url) { mutableStateOf(Offset.Zero) }
@@ -1271,7 +1333,20 @@ private fun ZoomableComicPage(
         contentAlignment = Alignment.Center,
     ) {
         val bitmap = image
-        if (bitmap == null) {
+        if (bitmap == null && loadError) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clickable { attempt++ },
+                contentAlignment = Alignment.Center,
+            ) {
+                Micro(
+                    text = "Couldn't load · Tap to retry",
+                    color = ComicSkin.Accent,
+                    modifier = Modifier.padding(8.dp),
+                )
+            }
+        } else if (bitmap == null) {
             CircularProgressIndicator(
                 modifier = Modifier.size(18.dp),
                 color = ComicSkin.Accent,
@@ -1331,6 +1406,26 @@ internal data class LoadedChapter(val chapterIndex: Int, val urls: List<String>)
 
 /** Total strip entries (chapter headers + pages) in [window]. */
 internal fun stripCount(window: List<LoadedChapter>): Int = window.sumOf { 1 + it.urls.size }
+
+/**
+ * Splits [items] into chunks with rolling sizes between [chunkStartSize] and [chunkEndSize]:
+ * the run starts small (the pages around you go first, alone-ish) and widens to the steady
+ * size, which bounds how many downloads are ever in flight at once. Mihon's rolling chunking,
+ * adapted from HttpPageLoader.
+ */
+internal fun <T> rollingChunked(items: List<T>, chunkStartSize: Int, chunkEndSize: Int): List<List<T>> {
+    require(chunkStartSize >= 1) { "chunkStartSize must be at least 1, was $chunkStartSize" }
+    val result = ArrayList<List<T>>()
+    var chunkSize = chunkStartSize
+    var index = 0
+    while (index < items.size) {
+        val localChunkSize = chunkSize.coerceAtMost(items.size - index)
+        result.add(List(localChunkSize) { items[it + index] })
+        index += chunkSize
+        if (chunkSize < chunkEndSize) chunkSize += 1
+    }
+    return result
+}
 
 /** Strip position of a chapter's header ([pageIndex] < 0) or one of its pages; -1 if absent. */
 internal fun stripPositionOf(window: List<LoadedChapter>, chapterIndex: Int, pageIndex: Int): Int {
