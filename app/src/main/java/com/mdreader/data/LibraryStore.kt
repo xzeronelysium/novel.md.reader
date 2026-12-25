@@ -273,6 +273,10 @@ class LibraryStore(private val filesDir: File) {
                     scrollOffset = value.optInt("scrollOffset", 0),
                     chapterKey = value.optString("chapterKey").ifEmpty { null },
                     updatedAt = value.optLong("updatedAt", 0L),
+                    rewritten = value.optBoolean("rewritten", false),
+                    rewriteIndex = value.optInt("rewriteIndex", 0),
+                    rewriteOffset = value.optInt("rewriteOffset", 0),
+                    rewriteChapterIndex = value.optInt("rewriteChapterIndex", -1),
                 )
             }
         }
@@ -412,6 +416,10 @@ class LibraryStore(private val filesDir: File) {
                     .put("scrollOffset", progress.scrollOffset)
                     .apply { progress.chapterKey?.let { put("chapterKey", it) } }
                     .put("updatedAt", progress.updatedAt)
+                    .put("rewritten", progress.rewritten)
+                    .put("rewriteIndex", progress.rewriteIndex)
+                    .put("rewriteOffset", progress.rewriteOffset)
+                    .put("rewriteChapterIndex", progress.rewriteChapterIndex)
             )
         }
         val zoomObject = JSONObject()

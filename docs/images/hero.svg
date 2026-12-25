@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1400 560" role="img" aria-label="THE READER — an open book dissolving into ink, comic panels to the right">
+  <rect width="1400" height="560" fill="#f4eee1"/>
+  <!-- paper grain -->
+  <g fill="#e7ddc8" opacity="0.55">
+    <circle cx="120" cy="80" r="3"/><circle cx="340" cy="150" r="2"/><circle cx="900" cy="70" r="3"/>
+    <circle cx="1180" cy="120" r="2"/><circle cx="640" cy="60" r="2"/><circle cx="200" cy="430" r="3"/>
+    <circle cx="760" cy="490" r="2"/><circle cx="1250" cy="470" r="3"/><circle cx="460" cy="500" r="2"/>
+  </g>
+  <!-- ink waves -->
+  <g fill="none" stroke="#1d1a16" stroke-width="5" stroke-linecap="round" opacity="0.85">
+    <path d="M-20 470 C 240 400, 420 520, 700 455 S 1150 390, 1430 450"/>
+    <path d="M-20 505 C 260 445, 480 545, 760 490 S 1180 435, 1430 495" opacity="0.5"/>
+    <path d="M60 120 C 300 70, 520 150, 780 100" opacity="0.35"/>
+  </g>
+  <!-- open book -->
+  <g>
+    <path d="M700 150 C 600 105, 480 100, 360 135 L 360 400 C 480 365, 600 370, 700 415 Z" fill="#fffdf6" stroke="#1d1a16" stroke-width="6" stroke-linejoin="round"/>
+    <path d="M700 150 C 800 105, 920 100, 1040 135 L 1040 400 C 920 365, 800 370, 700 415 Z" fill="#fffdf6" stroke="#1d1a16" stroke-width="6" stroke-linejoin="round"/>
+    <path d="M700 150 L 700 415" stroke="#1d1a16" stroke-width="4"/>
+    <!-- text lines left page -->
+    <g stroke="#8a7f68" stroke-width="5" stroke-linecap="round">
+      <path d="M400 185 H660"/><path d="M400 220 H660"/><path d="M400 255 H600"/><path d="M400 290 H660"/><path d="M400 325 H580"/>
+    </g>
+    <!-- text lines right page dissolve to ink -->
+    <g stroke="#8a7f68" stroke-width="5" stroke-linecap="round">
+      <path d="M745 185 H1000"/><path d="M745 220 H1000"/><path d="M745 255 H940"/>
+    </g>
+    <g fill="#1d1a16">
+      <path d="M745 300 q60 18 130 4 q-58 26 -130 -4Z"/>
+      <path d="M745 335 q80 30 170 8 q-82 38 -170 -8Z" opacity="0.8"/>
+      <path d="M740 368 q55 26 120 10 q-60 30 -120 -10Z" opacity="0.55"/>
+    </g>
+    <!-- bookmark ribbon -->
+    <path d="M960 118 L 985 118 L 985 210 L 972 192 L 960 210 Z" fill="#c73e2c"/>
+  </g>
+  <!-- comic panels column, right -->
+  <g stroke="#1d1a16" stroke-width="5">
+    <rect x="1130" y="90" width="170" height="110" fill="#fffdf6"/>
+    <rect x="1130" y="215" width="170" height="110" fill="#1d1a16"/>
+    <rect x="1130" y="340" width="170" height="110" fill="#fffdf6"/>
+  </g>
+  <g fill="#f4eee1"><path d="M1150 300 l28 -52 22 34 18 -26 30 44Z"/></g>
+  <g fill="#1d1a16"><path d="M1155 395 q35 -28 70 -6 q35 -20 60 4 q-60 34 -130 2Z"/></g>
+  <circle cx="1215" cy="150" r="17" fill="#c73e2c"/>
+  <!-- red seal -->
+  <g transform="translate(250 300)">
+    <rect x="-34" y="-34" width="68" height="68" rx="6" fill="#c73e2c"/>
+    <path d="M-16 -16 H16 M-16 0 H16 M-16 16 H4 M8 -16 V16 M-16 16 L8 -4" stroke="#f4eee1" stroke-width="5" stroke-linecap="round"/>
+  </g>
+  <text x="700" y="530" text-anchor="middle" font-family="Georgia,'Times New Roman',serif" font-size="30" letter-spacing="10" fill="#1d1a16">THE READER</text>
+</svg>

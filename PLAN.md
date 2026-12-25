@@ -1,4 +1,4 @@
-# The Blueprint — MD Reader 2.0
+# The Blueprint — THE READER 2.1
 
 This is the living record of how MD Reader evolved from a simple local novel viewer into a high-performance hybrid reader for both text and art.
 
@@ -45,6 +45,37 @@ Modern comic sites use aggressive anti-bot shields. We solve this the "Mihon way
 ### Zoom & Storage
 - **Zoom as a Mode:** Zoom isn't a "pop-up"; it's a first-class reading mode with its own state and navigation.
 - **Public Export:** Using SAF, users can export comic pages as standard `.webp` files to any public directory (e.g., `/Downloads/Comics/`), breaking the "app silo" and making the art accessible to other tools.
+
+---
+
+## ✒️ Phase 3: The Rewrite Layer (v2.1)
+
+![AI rewrite](docs/images/rewrite.svg)
+
+The reader grew a second voice: any chapter can be rewritten by AI into
+natural prose, with the facts protected and the memory kept straight.
+
+### Memory Before Prose
+A rewrite first reads earlier chapters into per-novel *sheets* (the Bible:
+people and their voices, places, systems, a figures ledger, open threads,
+a synopsis). Every sheet bullet needs a chapter citation to survive a
+merge, so memory only ever holds what a chapter actually said. A fidelity
+pass then checks each drafted scene against its source and repairs only
+what failed — lost lines, invented figures, numbers that stopped being
+digits. The batch service extends the same loop to a whole run of
+chapters, screen-off, one after another.
+
+### The Catalogue Port
+Provider choice follows pi-mobile's model-metadata design, reimplemented
+natively: models.dev is fetched with its ETag and cached whole on the
+phone, projected down to chat models with their published limits,
+reasoning flags and effort ladders. Picking works offline; a failed
+refresh keeps the last catalogue. Each provider maps to a wire the client
+speaks — OpenAI-compatible, Anthropic Messages, or Google — while
+deployment-shaped SDKs are listed but labelled not yet ported. Alongside
+the catalogue sit the older custom-endpoint and Grok sign-in connections;
+all three share one streaming transport that learns per model (a refused
+temperature is never sent twice).
 
 ---
 

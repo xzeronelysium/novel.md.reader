@@ -1,8 +1,13 @@
 package com.mdreader
 
 import com.mdreader.md.Block
+import com.mdreader.data.Chapter
+import com.mdreader.data.Progress
 import com.mdreader.ui.LoadedChapter
 import com.mdreader.ui.NovelLoadedChapter
+import com.mdreader.ui.savedPlacesOf
+import com.mdreader.ui.NOVEL_STRIP_LOOKAHEAD
+import com.mdreader.ui.novelNearStripEnd
 import com.mdreader.ui.novelProgressAt
 import com.mdreader.ui.novelStripCount
 import com.mdreader.ui.novelStripEntryAt
@@ -78,6 +83,52 @@ class ComicStripMathTest {
         assertEquals(2 to 0, novelProgressAt(window, 0))
         assertEquals(3 to 0, novelProgressAt(window, 99))
         assertEquals(0 to 0, novelProgressAt(emptyList(), 0))
+    }
+
+    @Test
+    fun `near strip end watches the last visible item, not the first`() {
+        fun blocks(n: Int) = List(n) { Block.Paragraph(emptyList()) }
+        // Strip: 31 + 31 entries = 62 items, indices 0..61.
+        val window = listOf(
+            NovelLoadedChapter(2, blocks(30)),
+            NovelLoadedChapter(3, blocks(30)),
+        )
+        val edge = 62 - 1 - NOVEL_STRIP_LOOKAHEAD
+        assertEquals(false, novelNearStripEnd(window, edge - 1))
+        assertEquals(true, novelNearStripEnd(window, edge))
+        // At the very bottom a screenful is visible: the first item is far from the end,
+        // the last is the end itself, and that is what must trigger the next chapter.
+        assertEquals(true, novelNearStripEnd(window, 61))
+        // Past the strip (the loading row) still counts; an empty window never does.
+        assertEquals(true, novelNearStripEnd(window, 62))
+        assertEquals(false, novelNearStripEnd(emptyList(), 0))
+    }
+
+    @Test
+    fun `saved places split main and other tab places`() {
+        val chapters = listOf(Chapter("a", "ua"), Chapter("b", "ub"), Chapter("c", "uc"))
+        // Nothing saved: neither tab has a place.
+        assertEquals(null to null, savedPlacesOf(null, chapters))
+
+        // Main fields are the tab being read; rewrite fields the other's place.
+        val fromOriginal = Progress(
+            chapterIndex = 1, scrollIndex = 5, scrollOffset = 40, chapterKey = "ub",
+            rewritten = false, rewriteIndex = 2, rewriteOffset = 9, rewriteChapterIndex = 2,
+        )
+        val (original, rewrite) = savedPlacesOf(fromOriginal, chapters)
+        assertEquals(fromOriginal, original)
+        assertEquals(Progress(2, 2, 9, "uc"), rewrite)
+
+        // Read in the rewrite: the original place rides in the rewrite fields, and an old save
+        // without a rewrite chapter (-1) means the main chapter.
+        val fromRewrite = fromOriginal.copy(rewritten = true, rewriteChapterIndex = -1)
+        val (original2, rewrite2) = savedPlacesOf(fromRewrite, chapters)
+        assertEquals(Progress(1, 2, 9, "ub"), original2)
+        assertEquals(fromRewrite, rewrite2)
+
+        // Nothing written into the other tab: it has no place to restore.
+        val untouched = Progress(chapterIndex = 0, scrollIndex = 3)
+        assertEquals(untouched to null, savedPlacesOf(untouched, chapters))
     }
 
     @Test
